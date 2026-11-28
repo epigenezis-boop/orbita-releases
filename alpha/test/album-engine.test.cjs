@@ -256,6 +256,46 @@ test('album_day refuses a partial-only edition and reports no-full-edition', asy
   assert.equal(result.result, 'no-full-edition', 'partial-only album_day should report no-full-edition/kept');
 });
 
+test('a scheduled run with no remote matches keeps the previous shelf instead of local-only', async () => {
+  const localCandidates = Array.from({ length: 6 }, (_, index) => {
+    const artistId = 1 + (index % 3);
+    return {
+      groupId: 100 + index,
+      title: 'Local Album ' + index,
+      primaryType: 'Album',
+      artistCredit: 'Local Artist ' + artistId,
+      artists: [{ id: artistId, name: 'Local Artist ' + artistId }],
+      artistIds: [artistId],
+      tags: [{ name: 'Symphonic Metal', kind: 'genre' }],
+      metadata: false,
+      local: true,
+      localAlbum: { album: 'Local Album ' + index, artist: 'Local Artist ' + artistId },
+    };
+  });
+  const { store, commits, rejects } = createFakeStore({
+    candidates: [candidateRow(10)],
+    localCandidates,
+    localTracks: [{ id: 'local-one', title: 'One', artist: 'Local', duration: 100, disc: 1, track: 1, available: true }],
+    shelf: { shelf: { id: 2, systemKey: 'may_like', active: true }, version: { itemCount: 10 } },
+  });
+  const provider = createFakeProvider(async () => ({ status: 'catalog-unavailable', reason: 'network', album: null }));
+  const profile = {
+    ...preferredProfile,
+    preferredArtists: [
+      { id: 1, name: 'Local Artist 1', score: 100 },
+      { id: 2, name: 'Local Artist 2', score: 90 },
+      { id: 3, name: 'Local Artist 3', score: 80 },
+    ],
+  };
+  const engine = makeEngine(store, provider, profile);
+  const result = await engine.generate('may_like', { reason: 'schedule' });
+  assert.equal(result.committed, false);
+  assert.equal(result.kept, true);
+  assert.ok(['catalog-unavailable', 'below-minimum'].includes(result.result));
+  assert.equal(commits.length, 0);
+  assert.equal(rejects.length, 1);
+});
+
 test('diversity limits a shelf to two albums per artist', async () => {
   const candidates = [101, 102, 103, 104].map((value) => candidateRow(value));
   const { store, commits, rejects } = createFakeStore({ candidates });

@@ -440,7 +440,7 @@ the https cover.
   selects them, so a deluxe or anniversary edition may be missing even when it
   exists.
 - Zvuk matching depends on the artist discography being resolvable and on the
-  album title appearing plausibly among up to 24 catalog albums. Poor or
+  album title appearing plausibly among up to 120 catalog albums. Poor or
   ambiguous metadata ends in review/unavailable; there is no manual mapping UI
   yet.
 - `full`/`partial` describe matched Zvuk track ids, not verified streams. No

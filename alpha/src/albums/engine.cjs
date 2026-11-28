@@ -764,8 +764,8 @@ function createAlbumEngine({ store, taste, provider, log = () => {}, config = CO
     const networkIssue = (budget.errors || []).some((code) =>
       ['network', 'timeout', 'unavailable', 'rate-limited'].includes(String(code))) ||
       Object.keys(generated.rejections).some((key) => key === 'network' || key === 'catalog-unavailable');
-    if (reason !== 'manual' && current > 0 && current >= minimum &&
-      (remoteCount === 0 || networkIssue)) {
+    const catalogFailure = remoteCount === 0 || (remoteCount < minimum && networkIssue);
+    if (reason !== 'manual' && current > 0 && current >= minimum && catalogFailure) {
       return { ...store.reject(shelfKey, { status: 'kept', result: 'catalog-unavailable', reason: meta }),
         shelfKey, fullCount: 0, partialCount: 0, matched: albums.length, errors: meta.errors };
     }

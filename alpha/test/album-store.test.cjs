@@ -378,7 +378,7 @@ test('a failed scheduled run backs off instead of retrying every scheduler tick'
   store.commit('may_like', [album(seed)], { source: 'test' });
   const shelf = store.list().find((item) => item.systemKey === 'may_like');
   assert.equal(store.isDue(shelf.id, Date.now()), false);
-  store.reject('may_like', { result: 'kept', reason: { reason: 'schedule' } });
+  store.reject('may_like', { result: 'catalog-unavailable', reason: { reason: 'schedule' } });
   assert.equal(store.isDue(shelf.id, Date.now() + 60 * 60_000), false);
   assert.equal(store.isDue(shelf.id, Date.now() + 25 * 60 * 60_000), true);
 });
@@ -463,6 +463,7 @@ test('an automatic metadata match never downgrades a confirmed album mapping', (
   });
   const mapping = store.mappingsFor('release_group', seed.groupId, 'zvuk')[0];
   assert.equal(mapping.confidence, 'confirmed');
+  assert.equal(mapping.basis, 'manual');
   assert.equal(mapping.confirmations, 1);
 });
 

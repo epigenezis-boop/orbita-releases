@@ -324,8 +324,8 @@ function createAlbumStore(database, repository) {
     if (!shelf || !shelf.active || !shelf.auto) return false;
     const lastRun = sql(`SELECT finished_at AS finishedAt, result FROM album_run
       WHERE shelf_id = ? ORDER BY id DESC LIMIT 1`).get(shelf.id);
-    if (lastRun && ['kept', 'failed', 'no-candidates', 'no-full-edition', 'below-minimum', 'cancelled']
-      .includes(lastRun.result) && lastRun.finishedAt) {
+    if (lastRun && ['kept', 'failed', 'no-candidates', 'no-full-edition', 'below-minimum',
+      'cancelled', 'catalog-unavailable'].includes(lastRun.result) && lastRun.finishedAt) {
       const since = (at - Date.parse(lastRun.finishedAt)) / 60_000;
       if (Number.isFinite(since) && since < 6 * 60) return false;
     }
@@ -488,6 +488,14 @@ function createAlbumStore(database, repository) {
 
   function mapProvider(value) {
     if (!value || !value.entityType || !value.entityId || !value.provider || !value.providerId) return false;
+    const existing = sql(`SELECT confidence FROM provider_mapping
+      WHERE entity_type = ? AND entity_id = ? AND provider = ? AND provider_id = ?`)
+      .get(String(value.entityType), Number(value.entityId), String(value.provider), String(value.providerId));
+    if (existing?.confidence === 'confirmed' && value.confidence !== 'confirmed') {
+      sql('UPDATE provider_mapping SET last_confirmed_at = ? WHERE entity_type = ? AND entity_id = ? AND provider = ? AND provider_id = ?')
+        .run(now(), String(value.entityType), Number(value.entityId), String(value.provider), String(value.providerId));
+      return true;
+    }
     // Reuse the graph repository's confidence-rank rules: an automatic metadata
     // match can never downgrade a confirmed/manual album mapping.
     return Boolean(repository.mapProvider({

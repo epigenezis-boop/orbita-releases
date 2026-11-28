@@ -97,12 +97,16 @@ function createAlbumService({
     };
   }
 
+  function usableSnapshot(album) {
+    return Boolean(album && Array.isArray(album.tracks) && album.tracks.some((track) => track.id));
+  }
+
   function favoriteCard(groupId, snapshots) {
     const album = snapshots.get(Number(groupId)) || store.latestAlbumSnapshot?.(Number(groupId));
-    if (album) return { ...album, favorite: true };
+    if (album && usableSnapshot(album)) return { ...album, favorite: true };
     let detail;
     try { detail = store.albumDetail(groupId); } catch { detail = null; }
-    if (!detail) return null;
+    if (!detail) return album ? { ...album, favorite: true } : null;
     const local = localDetailAlbum(detail);
     if (local) return { ...local, favorite: true };
     const release = (detail.releases || []).find((item) => (item.tracks || []).length) || detail.releases?.[0] || null;
@@ -174,12 +178,21 @@ function createAlbumService({
     }
     const snapshots = currentAlbumSnapshots();
     const snapshot = snapshots.get(id);
-    if (snapshot && Array.isArray(snapshot.tracks) && snapshot.tracks.length) {
+    if (snapshot && usableSnapshot(snapshot)) {
       return { ...snapshot, favorite: store.isFavorite(id), source: 'shelf' };
+    }
+    const storedSnapshot = store.albumDetail(id);
+    if (snapshot && !storedSnapshot) {
+      return { ...snapshot, favorite: store.isFavorite(id), source: 'shelf' };
+    }
+    const repairedLocal = storedSnapshot ? localDetailAlbum(storedSnapshot) : null;
+    if (repairedLocal) {
+      repairedLocal.favorite = store.isFavorite(id);
+      return repairedLocal;
     }
     const cache = detailCache.get(id);
     if (cache && cache.expires > now()) return cache.value;
-    const stored = store.albumDetail(id);
+    const stored = storedSnapshot;
     if (!stored) {
       const error = new Error('album-not-found');
       error.code = 'album-not-found';
