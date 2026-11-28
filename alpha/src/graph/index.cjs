@@ -273,6 +273,11 @@ function openMusicGraph({ profileDir, legacyFeedbackFile, diagnostics, file }) {
       try { return repository.findRecordingByMbid(recordingMbid); }
       catch { return null; }
     },
+    findProviderMappings(recordingMbid, provider = 'zvuk') {
+      if (!available) return [];
+      try { return repository.findProviderMappings(recordingMbid, provider); }
+      catch { return []; }
+    },
     recordAutomaticMapping(recordingMbid, track, confidence) {
       return guard(() => repository.recordAutomaticMapping(recordingMbid, track, confidence), false);
     },

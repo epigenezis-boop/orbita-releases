@@ -444,18 +444,330 @@
     }
   }
 
+  const plDiagTitle = $('playlistsDiagnosticsTitle');
+  const plDiagMeta = $('playlistsDiagnosticsMeta');
+  const plDiagMinLabel = $('playlistsDiagnosticsMinLabel');
+  const plDiagMin = $('playlistsDiagnosticsMin');
+  const plDiagMinSave = $('playlistsDiagnosticsMinSave');
+  const plDiagMinStatus = $('playlistsDiagnosticsMinStatus');
+  const plDiagList = $('playlistsDiagnosticsList');
+  const plDiagHint = $('playlistsDiagnosticsHint');
+  const plDiagStatus = $('playlistsDiagnosticsStatus');
+  const plDiagRefresh = $('playlistsDiagnosticsRefresh');
+  const plDiagRunCopy = {
+    updated: ['обновлено', 'updated'],
+    failed: ['ошибка', 'failed'],
+    error: ['ошибка', 'error'],
+    skipped: ['пропущено', 'skipped'],
+    cancelled: ['отменено', 'cancelled']
+  };
+  const plDiagRunReasonCopy = {
+    manual: ['вручную', 'manual'],
+    schedule: ['по расписанию', 'scheduled']
+  };
+  const plDiagPersonalizationCopy = {
+    sufficient: ['вкус: достаточно данных', 'taste: enough data'],
+    'insufficient-profile': ['вкус: мало данных — общая подборка', 'taste: thin profile — generic picks'],
+    unknown: ['вкус: не оценён', 'taste: not evaluated']
+  };
+  const plDiagReasonCopy = {
+    'unavailable': ['недоступно в Звуке', 'unavailable in Zvuk'],
+    'discovery:no-seed-match': ['Discovery не нашёл совпадений по seed', 'Discovery found no seed match'],
+    'no-seeds': ['нет подходящих seed-исполнителей', 'no suitable seed artists'],
+    'no-candidates': ['нет кандидатов', 'no candidates'],
+    'no-playable-candidates': ['нет играбельных кандидатов', 'no playable candidates'],
+    'no-playable-items': ['нет играбельных треков', 'no playable tracks'],
+    'local-unavailable': ['локальная библиотека недоступна', 'local library unavailable'],
+    'local-library-empty': ['локальная библиотека пуста', 'local library is empty'],
+    'below-minimum': ['ниже минимума — оставлена прошлая версия', 'below minimum — previous version kept'],
+    'network': ['сеть', 'network'],
+    'graph-unavailable': ['музыкальная база недоступна', 'music graph unavailable'],
+    'taste-insufficient': ['мало данных вкуса', 'thin taste profile'],
+    'taste-unavailable': ['профиль вкуса недоступен', 'taste profile unavailable'],
+    'version-write': ['не удалось сохранить версию', 'could not save version'],
+    'inactive': ['подборка выключена', 'playlist is off'],
+    'cancelled': ['отменено', 'cancelled'],
+    'rejected:not-found': ['не найдено в каталоге', 'not found in catalog'],
+    'rejected:ambiguous': ['неоднозначное совпадение', 'ambiguous match'],
+    'rejected:title-mismatch': ['расхождение названия', 'title mismatch'],
+    'rejected:artist-mismatch': ['расхождение исполнителя', 'artist mismatch'],
+    'rejected:duration-mismatch': ['расхождение длительности', 'duration mismatch'],
+    'rejected:edition-mismatch': ['другая версия или издание', 'different version or edition'],
+    'rejected:insufficient-metadata': ['недостаточно метаданных', 'insufficient metadata'],
+    'rejected:network': ['ошибка сети', 'network error'],
+    'internal': ['внутренняя ошибка', 'internal error']
+  };
+  let plDiag = null;
+  let plDiagBusy = false;
+  let plDiagCode = '';
+  let plDiagMinBusy = false;
+  let plDiagMinTouched = false;
+  let plDiagMinNotice = null;
+
+  function diagNumber(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
+  function diagPercent(part, total) {
+    const count = diagNumber(part);
+    const whole = diagNumber(total);
+    if (count === null || whole === null || whole <= 0) return '';
+    const share = Math.max(0, Math.min(100, Math.round((count / whole) * 100)));
+    return share + '%';
+  }
+
+  function diagShort(value, limit) {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (!text) return '';
+    return text.length > limit ? text.slice(0, limit - 1) + '…' : text;
+  }
+
+  function diagPersonalization(value) {
+    const code = String(value || '').toLowerCase();
+    const copy = plDiagPersonalizationCopy[code];
+    if (copy) return pair(copy[0], copy[1]);
+    return pair('вкус: ', 'taste: ') + (diagShort(code, 24) || pair('не оценён', 'not evaluated'));
+  }
+
+  function diagReasons(errors) {
+    const counts = new Map();
+    const amounts = new Map();
+    for (const entry of Array.isArray(errors) ? errors : []) {
+      const raw = typeof entry === 'string'
+        ? entry
+        : entry && typeof entry === 'object'
+          ? String(entry.code || entry.error || entry.message || '')
+          : '';
+      const text = raw.trim();
+      if (!text) continue;
+      const unavailable = /^unavailable:(\d+)$/i.exec(text);
+      if (unavailable) {
+        counts.set('unavailable', 1);
+        amounts.set('unavailable', (amounts.get('unavailable') || 0) + Number(unavailable[1]));
+        continue;
+      }
+      const rejected = /^rejected:([a-z-]+):(\d+)$/i.exec(text);
+      if (rejected) {
+        const key = 'rejected:' + rejected[1].toLowerCase();
+        counts.set(key, (counts.get(key) || 0) + 1);
+        amounts.set(key, (amounts.get(key) || 0) + Number(rejected[2]));
+        continue;
+      }
+      let code = text.split(':')[0].trim().toLowerCase();
+      if (text.toLowerCase().startsWith('discovery:no-seed-match')) code = 'discovery:no-seed-match';
+      if (code !== 'discovery:no-seed-match' && !/^[a-z][a-z0-9._-]{0,39}$/.test(code)) code = 'internal';
+      counts.set(code, (counts.get(code) || 0) + 1);
+    }
+    const parts = [];
+    for (const [code, repeats] of counts) {
+      const copy = plDiagReasonCopy[code];
+      const label = copy ? pair(copy[0], copy[1]) : diagShort(code, 40);
+      if (code === 'unavailable') {
+        parts.push(label + ': ' + graphInt(amounts.get(code) || repeats));
+      } else if (code.startsWith('rejected:')) {
+        parts.push(label + ': ' + graphInt(amounts.get(code) || repeats));
+      } else {
+        parts.push(repeats > 1 ? label + ' ×' + graphInt(repeats) : label);
+      }
+    }
+    const shown = parts.slice(0, 6);
+    if (parts.length > shown.length) shown.push('…');
+    return shown.join(' · ');
+  }
+
+  function diagLine(text, isError) {
+    const line = document.createElement('p');
+    line.className = isError ? 'playlistsDiagLine is-error' : 'playlistsDiagLine';
+    line.textContent = text;
+    return line;
+  }
+
+  function diagItem(playlist) {
+    const item = document.createElement('div');
+    item.className = 'playlistsDiagItem';
+    const run = playlist.lastRun && typeof playlist.lastRun === 'object' ? playlist.lastRun : null;
+    const head = document.createElement('p');
+    head.className = 'playlistsDiagHead';
+    const name = document.createElement('span');
+    name.className = 'playlistsDiagName';
+    name.textContent = diagShort(playlist.name, 80)
+      || diagShort(playlist.systemKey, 40)
+      || '#' + graphInt(playlist.id);
+    const version = document.createElement('span');
+    version.className = 'playlistsDiagVersion';
+    const meta = playlist.version && typeof playlist.version === 'object' ? playlist.version : null;
+    if (meta && meta.version !== null && meta.version !== undefined) {
+      const created = graphDate(meta.createdAt);
+      version.textContent = 'v' + graphInt(meta.version) + (created ? ' · ' + created : '');
+    } else {
+      version.textContent = pair('версии нет', 'no version yet');
+    }
+    head.append(name, version);
+    item.append(head);
+
+    const items = diagNumber(playlist.items) ?? 0;
+    const playable = diagNumber(playlist.playable) ?? 0;
+    const candidates = diagNumber(run?.candidates);
+    const matched = diagNumber(run?.matched);
+    const share = diagPercent(matched, candidates);
+    const matchText = !run
+      ? pair('совпадений нет', 'no matches')
+      : share
+        ? share + ' (' + graphInt(matched ?? 0) + '/' + graphInt(candidates ?? 0) + ')'
+        : pair('нет кандидатов', 'no candidates');
+    item.append(diagLine(
+      pair('Треков: ', 'Tracks: ') + graphInt(items)
+      + pair(' · играбельно: ', ' · playable: ') + graphInt(playable)
+      + pair(' · совпадения: ', ' · matches: ') + matchText
+    ));
+
+    const taste = [diagPersonalization(playlist.personalization)];
+    const novelty = playlist.novelty && typeof playlist.novelty === 'object' ? playlist.novelty : null;
+    const noveltyTotal = diagNumber(novelty?.total) ?? 0;
+    if (noveltyTotal > 0) {
+      taste.push(pair('знакомое ', 'familiar ') + diagPercent(novelty.familiar, noveltyTotal));
+      taste.push(pair('новое ', 'new ') + diagPercent(novelty.newArtist, noveltyTotal));
+    }
+    item.append(diagLine(taste.join(' · ')));
+
+    if (run) {
+      const resultKey = String(run.result || '').toLowerCase();
+      const resultCopy = plDiagRunCopy[resultKey];
+      const when = graphDate(run.finishedAt) || graphDate(run.startedAt);
+      const reasonCopy = plDiagRunReasonCopy[String(run.reason || '').toLowerCase()];
+      const reason = reasonCopy ? pair(reasonCopy[0], reasonCopy[1]) : diagShort(run.reason, 24);
+      const line = [pair('Последний запуск: ', 'Last run: ') + (resultCopy ? pair(resultCopy[0], resultCopy[1]) : (diagShort(run.result, 20) || '—'))];
+      if (when) line.push(when);
+      if (reason) line.push(reason);
+      item.append(diagLine(line.join(' · '), resultKey === 'failed' || resultKey === 'error' || resultKey === 'cancelled'));
+      const reasons = diagReasons(run.errors);
+      if (reasons) item.append(diagLine(pair('Причины: ', 'Reasons: ') + reasons, true));
+    } else {
+      item.append(diagLine(pair('Запусков ещё не было', 'No runs yet')));
+    }
+    return item;
+  }
+
+  function renderPlaylistsDiagnostics() {
+    const available = Boolean(plDiag) && plDiag.available === true && !plDiagCode;
+    plDiagTitle.textContent = pair('Подборки', 'Playlists');
+    plDiagRefresh.textContent = plDiagBusy ? pair('Обновляю…', 'Refreshing…') : pair('Обновить', 'Refresh');
+    plDiagRefresh.disabled = plDiagBusy;
+    plDiagMinLabel.textContent = pair('Минимальный размер подборки', 'Minimum playlist size');
+    plDiagMinSave.textContent = plDiagMinBusy ? pair('Сохраняю…', 'Saving…') : pair('Сохранить', 'Save');
+    plDiagMin.disabled = !available || plDiagMinBusy;
+    plDiagMinSave.disabled = !available || plDiagMinBusy;
+    plDiagMeta.textContent = '';
+    plDiagList.replaceChildren();
+    plDiagHint.textContent = '';
+    if (available) {
+      const prefs = plDiag.preferences && typeof plDiag.preferences === 'object' ? plDiag.preferences : {};
+      const settings = [];
+      const novelty = diagNumber(prefs.mixNovelty);
+      const minimum = diagNumber(prefs.minItems);
+      if (novelty !== null) settings.push(pair('новизна ', 'novelty ') + graphInt(novelty));
+      settings.push(plDiag.auto === true ? pair('автоподбор включён', 'auto on') : pair('автоподбор выключен', 'auto off'));
+      plDiagMeta.textContent = settings.join(' · ');
+      if (!plDiagMinTouched && !plDiagMinBusy && minimum !== null) plDiagMin.value = String(minimum);
+      const playlists = Array.isArray(plDiag.playlists) ? plDiag.playlists : [];
+      for (const playlist of playlists) {
+        if (!playlist || typeof playlist !== 'object') continue;
+        plDiagList.append(diagItem(playlist));
+      }
+      if (!plDiagList.childElementCount) {
+        plDiagHint.textContent = pair('Подборки ещё не созданы.', 'No playlists yet.');
+      }
+    } else if (!plDiagCode) {
+      plDiagHint.textContent = pair('Диагностика подборок недоступна.', 'Playlist diagnostics are unavailable.');
+    }
+    if (plDiagBusy) plDiagStatus.textContent = pair('Обновляю диагностику подборок…', 'Refreshing playlist diagnostics…');
+    else if (plDiagCode) plDiagStatus.textContent = pair('Не удалось загрузить диагностику', 'Could not load diagnostics') + ' · ' + plDiagCode;
+    else plDiagStatus.textContent = '';
+    if (plDiagMinBusy) plDiagMinStatus.textContent = '';
+    else if (plDiagMinNotice && plDiagMinNotice.type === 'saved') plDiagMinStatus.textContent = pair('Сохранено.', 'Saved.');
+    else if (plDiagMinNotice && plDiagMinNotice.type === 'invalid') plDiagMinStatus.textContent = pair('Введите целое число от 1 до 200.', 'Enter a whole number from 1 to 200.');
+    else if (plDiagMinNotice && plDiagMinNotice.type === 'error') plDiagMinStatus.textContent = pair('Не удалось сохранить', 'Could not save') + ' · ' + (/^forbidden$/i.test(plDiagMinNotice.code) ? pair('канал недоступен', 'channel unavailable') : plDiagMinNotice.code);
+    else plDiagMinStatus.textContent = '';
+  }
+
+  async function savePlaylistMin() {
+    if (plDiagMinBusy || !plDiag || plDiag.available !== true) return;
+    const value = Number(plDiagMin.value);
+    if (!Number.isInteger(value) || value < 1 || value > 200) {
+      plDiagMinNotice = { type: 'invalid' };
+      renderPlaylistsDiagnostics();
+      return;
+    }
+    plDiagMinBusy = true;
+    plDiagMinNotice = null;
+    renderPlaylistsDiagnostics();
+    try {
+      const result = await call('playlist-min-set', value);
+      if (plDiag) {
+        plDiag.preferences = result && typeof result === 'object'
+          ? { ...(plDiag.preferences || {}), ...result }
+          : { ...(plDiag.preferences || {}), minItems: value };
+      }
+      plDiagMin.value = String(value);
+      plDiagMinTouched = false;
+      plDiagMinNotice = { type: 'saved' };
+    } catch (cause) {
+      plDiagMinNotice = { type: 'error', code: graphCode(cause) };
+    } finally {
+      plDiagMinBusy = false;
+      renderPlaylistsDiagnostics();
+    }
+  }
+
+  async function loadPlaylistsDiagnostics() {
+    if (plDiagBusy) return;
+    plDiagBusy = true;
+    plDiagCode = '';
+    renderPlaylistsDiagnostics();
+    try {
+      const data = await call('playlists-diagnostics');
+      plDiag = data && typeof data === 'object' ? data : null;
+      if (!plDiag || plDiag.available !== true) {
+        const code = plDiag && plDiag.error ? graphCode(plDiag.error) : '';
+        plDiagCode = code === 'playlists-unavailable' ? '' : code;
+      }
+    } catch (cause) {
+      plDiag = null;
+      plDiagCode = graphCode(cause);
+    } finally {
+      plDiagBusy = false;
+      renderPlaylistsDiagnostics();
+    }
+  }
+
   async function refreshAll() {
-    if (graphBusy || tasteBusy) return;
-    await Promise.all([loadGraph(), loadTaste()]);
+    if (graphBusy || tasteBusy || plDiagBusy) return;
+    await Promise.all([loadGraph(), loadTaste(), loadPlaylistsDiagnostics()]);
   }
 
   graphRefresh.onclick = () => { void refreshAll(); };
   graphClear.onclick = () => { void clearGraphCache(); };
+  plDiagRefresh.onclick = () => { void loadPlaylistsDiagnostics(); };
+  plDiagMinSave.onclick = () => { void savePlaylistMin(); };
+  plDiagMin.addEventListener('input', () => {
+    plDiagMinTouched = true;
+    plDiagMinNotice = null;
+    plDiagMinStatus.textContent = '';
+  });
+  plDiagMin.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault?.();
+    void savePlaylistMin();
+  });
   window.addEventListener('orbita-language', () => {
     renderGraph();
     renderTaste();
+    renderPlaylistsDiagnostics();
   });
   void loadGraph();
   void loadTaste();
+  void loadPlaylistsDiagnostics();
   void attempt('info');
 })();

@@ -18,7 +18,13 @@ const OrbitPlaylists = (() => {
   let statusBox = null;
   let autoToggle = null;
   let toolbar = null;
-  let metaBox = null;
+  let listMenu = null;
+  let listMenuPanel = null;
+  let noveltyBox = null;
+  let noveltyRange = null;
+  let noveltyValue = null;
+  let noveltyRatioBox = null;
+  let progressBoxes = [];
   let rows = null;
   let music = null;
 
@@ -56,6 +62,14 @@ const OrbitPlaylists = (() => {
   let confirmResolve = null;
   let observer = null;
 
+  // Generation progress is cosmetic: a map of playlist id -> last stage payload.
+  const runs = new Map();
+  const manualRuns = new Set();
+  let activeProgress = null;
+  let noveltyPrefs = null;
+  let noveltyFailed = false;
+  let noveltyLoading = null;
+
   const reasonLabels = {
     pinned: ['Закреплено вручную', 'Pinned manually'],
     excluded: ['Исключено вручную', 'Excluded manually'],
@@ -75,6 +89,17 @@ const OrbitPlaylists = (() => {
     tag_affinity: ['Близость по тегам', 'Tag affinity'],
     new_artist: ['Новый исполнитель', 'New artist'],
     known_artist: ['Уже знакомый исполнитель', 'Known artist'],
+    // Engine-owned codes use hyphens; legacy snapshots keep the keys above.
+    'taste-artist': ['Совпадение с любимым исполнителем', 'Favorite artist match'],
+    'taste-genre': ['Близость по жанру', 'Genre affinity'],
+    'taste-tag': ['Близость по тегам', 'Tag affinity'],
+    'new-artist': ['Новый исполнитель', 'New artist'],
+    'weekly-discovery': ['Недельное открытие', 'Weekly discovery'],
+    'local-library': ['Локальная медиатека', 'Local library'],
+    'novelty-familiar': ['Знакомая запись', 'Familiar recording'],
+    'novelty-known-artist': ['Знакомый исполнитель', 'Known artist'],
+    'novelty-new-artist': ['Новый исполнитель', 'New artist'],
+    'novelty-unknown': ['Незнакомая запись', 'Unfamiliar recording'],
     repeat_artist: ['Ограничение повторения исполнителя', 'Repeat artist limit'],
     recording_disliked: ['Запись отмечена отрицательно', 'Recording marked negatively'],
     profile_insufficient: ['Недостаточно данных профиля', 'Insufficient profile data'],
@@ -119,10 +144,6 @@ const OrbitPlaylists = (() => {
     return result;
   }
 
-  function typeLabel(type) {
-    return type === 'manual' ? pair('Ручной', 'Manual') : pair('Умный', 'Smart');
-  }
-
   function dateLabel(value) {
     if (!value) return '';
     const date = new Date(value);
@@ -133,24 +154,6 @@ const OrbitPlaylists = (() => {
         month: 'short',
       }).format(date);
     } catch { return ''; }
-  }
-
-  function statusInfo(playlist) {
-    const personalization = String(playlist?.personalization || '').toLowerCase();
-    if (personalization.includes('insufficient') || personalization === 'none') {
-      return { text: pair('Недостаточно данных профиля', 'Insufficient profile data'), kind: 'warning' };
-    }
-    if (personalization === 'personalized' || personalization === 'full') {
-      return { text: pair('Персональная', 'Personalized'), kind: 'ok' };
-    }
-    const status = String(playlist?.status || '').toLowerCase();
-    if (status === 'error' || status === 'failed') return { text: pair('Ошибка обновления', 'Update failed'), kind: 'error' };
-    if (status === 'generating' || status === 'pending' || status === 'queued') return { text: pair('Обновляется', 'Updating'), kind: 'warning' };
-    if (status === 'stale') return { text: pair('Устарела', 'Needs update'), kind: 'warning' };
-    if (status === 'new' || status === 'empty') return { text: pair('Новая', 'New'), kind: 'muted' };
-    if (playlist?.active === false) return { text: pair('Пауза', 'Paused'), kind: 'muted' };
-    if (status === 'ready') return { text: pair('Готова', 'Ready'), kind: 'ok' };
-    return null;
   }
 
   function versionStatus(status) {
@@ -173,16 +176,16 @@ const OrbitPlaylists = (() => {
     return value ? pair(value[0], value[1]) : '';
   }
 
-  function reasonText(reason) {
+  function reasonCodes(reason) {
     let raw = reason;
     if (typeof raw === 'string') {
       const trimmed = raw.trim();
-      if (!trimmed) return '';
+      if (!trimmed) return [];
       try {
         const parsed = JSON.parse(trimmed);
         if (parsed && typeof parsed === 'object') raw = parsed;
-        else raw = [trimmed];
-      } catch { raw = [trimmed]; }
+        else return [trimmed];
+      } catch { return [trimmed]; }
     }
     const codes = [];
     if (Array.isArray(raw)) {
@@ -195,8 +198,43 @@ const OrbitPlaylists = (() => {
       else if (typeof raw.code === 'string') codes.push(raw.code);
       else for (const [key, value] of Object.entries(raw)) if (value === true) codes.push(key);
     }
-    const labels = [...new Set(codes.map(reasonLabel).filter(Boolean))];
-    return labels.join(' · ');
+    return [...new Set(codes)];
+  }
+
+  function reasonText(reason) {
+    return reasonCodes(reason).map(reasonLabel).filter(Boolean).join(' · ');
+  }
+
+  function artistText(track) {
+    const list = Array.isArray(track?.artists) ? track.artists : [];
+    const names = list.map((artist) => {
+      if (typeof artist === 'string') return artist.trim();
+      if (!artist || typeof artist !== 'object') return '';
+      return String(artist.title || artist.name || '').trim();
+    }).filter(Boolean);
+    return names.join(', ') || String(track?.artist || '').trim();
+  }
+
+  function noveltySummary(items) {
+    const summary = { familiar: 0, fresh: 0, total: 0 };
+    for (const item of Array.isArray(items) ? items : []) {
+      const codes = reasonCodes(item?.reason);
+      if (!codes.some((code) => code.startsWith('novelty-'))) continue;
+      summary.total += 1;
+      if (codes.includes('novelty-familiar')) summary.familiar += 1;
+      else summary.fresh += 1;
+    }
+    return summary;
+  }
+
+  function isGenerating(id) {
+    if (id === undefined || id === null) return false;
+    const key = String(id);
+    return runs.has(key) || manualRuns.has(key);
+  }
+
+  function runningFor(id) {
+    return runs.get(String(id)) || null;
   }
 
   function overridesMap(raw) {
@@ -240,6 +278,7 @@ const OrbitPlaylists = (() => {
         provider: item.provider || '',
         position: Number.isFinite(Number(item.position)) ? Number(item.position) : null,
         reason: item.reason,
+        reasonCodes: reasonCodes(item.reason),
         confidence: item.confidence || '',
         playlistId: playlist?.id ?? null,
       };
@@ -296,9 +335,8 @@ const OrbitPlaylists = (() => {
   }
 
   function listCaption() {
-    let text = pair('ПОДБОРКА', 'PLAYLIST') + ' · ' + typeLabel(current?.type);
-    if (readOnly) text += ' · ' + pair('ТОЛЬКО ЧТЕНИЕ', 'READ ONLY');
-    return text;
+    if (readOnly) return pair('Старая версия · только чтение', 'Past version · read only');
+    return '';
   }
 
   function showList() {
@@ -315,6 +353,8 @@ const OrbitPlaylists = (() => {
     hasMore = false;
     if (typeof render === 'function') render();
     paintToolbar();
+    if (String(current?.systemKey || '') === 'mix_day') void loadNovelty();
+    paintProgress();
     decorateRows();
   }
 
@@ -345,16 +385,16 @@ const OrbitPlaylists = (() => {
     if (toolbar) toolbar.hidden = true;
     if (music) music.hidden = true;
     const title = pair('Моя орбита', 'My Orbit');
-    const caption = pair('ТВОИ ПОДБОРКИ · ЛОКАЛЬНО', 'YOUR PLAYLISTS · LOCAL');
-    if (typeof showView === 'function') showView('orbit', title, caption);
+    if (typeof showView === 'function') showView('orbit', title, '');
     setText('sectionTitle', title);
-    setText('sectionCaption', caption);
+    setText('sectionCaption', '');
     visible = [];
     hasMore = false;
     if (typeof render === 'function') render();
     paintLabels();
     paintCards();
     paintAuto();
+    paintProgress();
     if (panel) panel.scrollIntoView({ block: 'nearest' });
     if (!loaded) setStatus(pair('Загружаю подборки…', 'Loading playlists…'));
     loadCards();
@@ -367,12 +407,7 @@ const OrbitPlaylists = (() => {
       const label = nav.querySelector('span');
       if (label) label.textContent = pair('Моя орбита', 'My Orbit');
     }
-    setText('orbitEyebrow', pair('ПОДБОРКИ · ЛОКАЛЬНО', 'PLAYLISTS · LOCAL'));
     setText('orbitHeading', pair('Моя орбита', 'My Orbit'));
-    setText('orbitLead', pair(
-      'Ручные и умные подборки Orbita. Звук только воспроизводит музыку.',
-      'Orbita keeps manual and smart playlists locally. Zvuk only plays the music.',
-    ));
     setText('orbitAutoLabel', pair('Автообновление', 'Auto update'));
     setText('orbitCreate', pair('＋ Создать плейлист', '＋ Create playlist'));
     paintDialogCopy();
@@ -439,7 +474,17 @@ const OrbitPlaylists = (() => {
 
   function renderCard(playlist) {
     const card = el('article', 'orbitCard');
-    if (String(playlist.status || '').toLowerCase() === 'error') card.classList.add('is-error');
+    const nameText = playlist.name || pair('Без названия', 'Untitled');
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-label', pair('Открыть подборку ', 'Open playlist ') + nameText);
+    card.onclick = () => guarded(null, () => openPlaylist(playlist.id));
+    card.onkeydown = (event) => {
+      if (!event || (event.key !== 'Enter' && event.key !== ' ')) return;
+      if (event.target !== card) return;
+      event.preventDefault();
+      guarded(null, () => openPlaylist(playlist.id));
+    };
 
     const top = el('div', 'orbitCardTop');
     const coverBox = el('div', 'orbitCover');
@@ -447,48 +492,45 @@ const OrbitPlaylists = (() => {
     art.classList.add('orbitCoverArt');
     coverBox.append(art);
     const body = el('div', 'orbitCardCopy');
-    const name = el('strong', 'orbitCardName', playlist.name || pair('Без названия', 'Untitled'));
-    name.title = playlist.name || '';
+    const name = el('strong', 'orbitCardName', nameText);
+    name.title = nameText;
     body.append(name);
-    const meta = [];
-    if (playlist.version?.itemCount != null) meta.push(count(Number(playlist.version.itemCount) || 0, 'track'));
+    const itemCount = Number(playlist.version?.itemCount) || 0;
+    const meta = [count(itemCount, 'track')];
     const updated = dateLabel(playlist.version?.createdAt);
     if (updated) meta.push(updated);
-    if (playlist.version?.version != null) meta.push(pair('в. ', 'v') + playlist.version.version);
-    body.append(el('small', 'orbitCardMeta', meta.filter(Boolean).join(' · ')));
+    body.append(el('small', 'orbitCardMeta', meta.join(' · ')));
     top.append(coverBox, body);
     card.append(top);
 
-    if (playlist.description) card.append(el('p', 'orbitCardDescription', playlist.description));
+    const description = typeof playlist.description === 'string' ? playlist.description.trim() : '';
+    if (description) card.append(el('p', 'orbitCardDescription', description));
 
-    const badges = el('div', 'orbitBadges');
-    badges.append(badge(typeLabel(playlist.type), 'type'));
-    const state = statusInfo(playlist);
-    if (state) badges.append(badge(state.text, state.kind));
-    if (playlist.active === false) badges.append(badge(pair('Пауза', 'Paused'), 'muted'));
-    card.append(badges);
-
-    const itemCount = Number(playlist.version?.itemCount) || 0;
     const actionRow = el('div', 'orbitCardActions');
     const play = el('button', 'orbitPlay', pair('▶ Слушать', '▶ Play'));
     play.type = 'button';
     play.disabled = itemCount <= 0;
-    play.onclick = () => guarded(play, () => openPlaylist(playlist.id, { autoplay: true }));
+    play.onclick = (event) => {
+      event.stopPropagation();
+      guarded(play, () => openPlaylist(playlist.id, { autoplay: true }));
+    };
     const shuffle = el('button', '', pair('⤨ Перемешать', '⤨ Shuffle'));
     shuffle.type = 'button';
     shuffle.title = pair('Перемешать', 'Shuffle');
     shuffle.setAttribute('aria-label', pair('Перемешать подборку', 'Shuffle playlist'));
     shuffle.disabled = itemCount <= 0;
-    shuffle.onclick = () => guarded(shuffle, () => openPlaylist(playlist.id, { autoplay: true, shufflePlay: true }));
-    const open = el('button', '', pair('Открыть', 'Open'));
-    open.type = 'button';
-    open.onclick = () => guarded(open, () => openPlaylist(playlist.id));
-    actionRow.append(play, shuffle, open);
+    shuffle.onclick = (event) => {
+      event.stopPropagation();
+      guarded(shuffle, () => openPlaylist(playlist.id, { autoplay: true, shufflePlay: true }));
+    };
+    actionRow.append(play, shuffle);
 
     const menuDetails = el('details', 'orbitCardMenu');
     const summary = el('summary', '', '⋯');
     summary.title = pair('Действия с подборкой', 'Playlist actions');
-    summary.setAttribute('aria-label', pair('Действия — ', 'Actions — ') + (playlist.name || ''));
+    summary.setAttribute('aria-label', pair('Действия — ', 'Actions — ') + nameText);
+    menuDetails.addEventListener('click', (event) => event.stopPropagation());
+    menuDetails.addEventListener('keydown', (event) => event.stopPropagation());
     const menu = el('div', 'orbitCardMenuPanel');
     const menuAction = (label, work, disabled = false) => {
       const button = el('button', '', label);
@@ -504,9 +546,12 @@ const OrbitPlaylists = (() => {
     };
     menuAction(pair('В очередь', 'Add to queue'), () => addPlaylistToQueue(playlist), itemCount <= 0);
     if (playlist.type === 'smart') {
-      menuAction(pair('Обновить', 'Refresh'), () => refreshPlaylist(playlist));
+      const refreshAction = menuAction(pair('Обновить', 'Refresh'), () => refreshPlaylist(playlist), isGenerating(playlist.id));
+      refreshAction.classList.add('orbitMenuRefresh');
+      refreshAction.dataset.playlistId = String(playlist.id);
       menuAction(playlist.active === false ? pair('Возобновить', 'Resume') : pair('Приостановить', 'Pause'), () => toggleActive(playlist));
     } else {
+      menuAction(pair('＋ Текущий трек', '＋ Current track'), () => addCurrentToPlaylist(playlist));
       menuAction(pair('Переименовать', 'Rename'), () => openRename(playlist));
     }
     menuAction(pair('История', 'History'), () => openHistory(playlist));
@@ -659,23 +704,58 @@ const OrbitPlaylists = (() => {
     } catch (cause) { fail(cause); }
   }
 
+  function failureMessage(result) {
+    const errors = Array.isArray(result?.errors) ? result.errors : [];
+    if (errors.includes('below-minimum')) {
+      return pair('Собрано слишком мало треков. Оставлена предыдущая версия.',
+        'Not enough tracks were found. The previous version is kept.');
+    }
+    if (errors.includes('no-playable-candidates')) {
+      return pair('Не нашлось доступных треков. Оставлена предыдущая версия.',
+        'No playable tracks were found. The previous version is kept.');
+    }
+    return pair('Не удалось обновить подборку. Оставлена предыдущая версия.',
+      'Could not update the playlist. The previous version is kept.');
+  }
+
   async function refreshPlaylist(playlist) {
+    if (!playlist) return;
+    const key = String(playlist.id);
+    if (manualRuns.has(key) || runs.has(key)) {
+      inform(pair('Обновление уже идёт.', 'An update is already running.'), 'info');
+      return;
+    }
+    manualRuns.add(key);
+    paintRunControls();
     try {
-      setStatus(pair('Обновляю подборку…', 'Updating playlist…'));
+      if (mode !== 'list') setStatus(pair('Обновляю подборку…', 'Updating playlist…'));
       const result = await ipc('playlist-update', playlist.id);
       await loadCards(true);
-      if (mode === 'list' && current && String(current.id) === String(playlist.id)) await reloadCurrent();
+      if (mode === 'list' && current && String(current.id) === String(key) && !readOnly) await reloadCurrent();
       if (result?.result === 'failed') {
-        fail(result?.errors?.join(' · ') || pair('Не удалось обновить подборку. Сохранена предыдущая версия.',
-          'Could not update the playlist. The previous version is kept.'));
+        setStatus('');
+        fail(failureMessage(result));
       } else if (result?.result === 'skipped') {
-        inform(pair('Обновление не требуется.', 'Update is not due.'), 'info');
+        setStatus('');
+        const reason = Array.isArray(result.errors) ? result.errors[0] : '';
+        inform(reason === 'already-running'
+          ? pair('Обновление уже идёт.', 'An update is already running.')
+          : pair('Обновление не требуется.', 'Update is not due.'), 'info');
       } else if (result?.result === 'cancelled') {
+        setStatus('');
         inform(pair('Обновление отменено.', 'Update cancelled.'), 'info');
       } else {
+        setStatus('');
         inform(pair('Подборка обновлена.', 'Playlist updated.'), 'success');
       }
-    } catch (cause) { fail(cause); }
+    } catch (cause) {
+      setStatus('');
+      fail(cause);
+    } finally {
+      manualRuns.delete(key);
+      paintRunControls();
+      paintProgress();
+    }
   }
 
   async function toggleActive(playlist) {
@@ -694,17 +774,18 @@ const OrbitPlaylists = (() => {
     try { return queue[index] || null; } catch { return null; }
   }
 
-  async function addCurrentTrack() {
-    if (!current || readOnly || current.type !== 'manual') return;
+  async function addCurrentToPlaylist(playlist) {
+    if (!playlist || playlist.type !== 'manual') return;
     const track = nowPlaying();
     if (!track) {
       inform(pair('Сейчас ничего не играет.', 'Nothing is playing right now.'), 'info');
       return;
     }
     try {
-      await ipc('playlist-add-current', current.id, cleanTrack(track));
+      await ipc('playlist-add-current', playlist.id, cleanTrack(track));
       inform(pair('Трек добавлен в подборку.', 'Track added to the playlist.'), 'success');
-      await reloadCurrent();
+      await loadCards(true);
+      if (mode === 'list' && current && String(current.id) === String(playlist.id) && !readOnly) await reloadCurrent();
     } catch (cause) { fail(cause); }
   }
 
@@ -769,18 +850,26 @@ const OrbitPlaylists = (() => {
   function appendTrackMenu(track, indexInList, action) {
     if (typeof action !== 'function' || !track) return;
     action(pair('В мою орбиту', 'Add to My Orbit'), () => addToOrbit(track));
-    if (mode !== 'list' || !current) return;
-    if (readOnly) {
-      action(pair('Версия только для чтения', 'Read-only version'), () => {}, true);
+    if (mode !== 'list' || !current) {
+      appendReasonInfo(track, action);
       return;
     }
-    if (!playable[indexInList]) return;
+    if (readOnly) {
+      action(pair('Версия только для чтения', 'Read-only version'), () => {}, true);
+      appendReasonInfo(track, action);
+      return;
+    }
+    if (!playable[indexInList]) {
+      appendReasonInfo(track, action);
+      return;
+    }
     const manual = current.type === 'manual';
     const run = (work) => { Promise.resolve().then(work).catch(fail); };
     action(pair('Выше', 'Move up'), () => run(() => moveItem(indexInList, -1)), indexInList === 0);
     action(pair('Ниже', 'Move down'), () => run(() => moveItem(indexInList, 1)), indexInList === playable.length - 1);
     if (manual) {
       action(pair('Убрать из подборки', 'Remove from playlist'), () => run(() => removeItem(playable[indexInList].orbit)));
+      appendReasonInfo(track, action);
       return;
     }
     const override = overrideFor(playable[indexInList]);
@@ -789,6 +878,16 @@ const OrbitPlaylists = (() => {
     action(pair('Исключить из подборки', 'Exclude from playlist'),
       () => run(() => setOverride(playable[indexInList], 'excluded')));
     if (override) action(pair('Снять ограничение', 'Clear override'), () => run(() => setOverride(playable[indexInList], null)));
+    appendReasonInfo(track, action);
+  }
+
+  function appendReasonInfo(track, action) {
+    const reason = track?.reasonText || '';
+    if (!reason) return;
+    action(pair('Почему этот трек: ', 'Why this track: ') + reason, () => {}, true);
+    const menu = byId('trackMenu');
+    const node = menu?.lastElementChild;
+    if (node && typeof node.classList?.add === 'function') node.classList.add('orbitMenuInfo');
   }
 
   function decorateRows() {
@@ -797,16 +896,10 @@ const OrbitPlaylists = (() => {
       if (row.dataset.orbitDecorated === '1') continue;
       const track = playable[Number(row.dataset.rowIndex)];
       if (!track) continue;
-      const parts = [];
-      if (track.reasonText) parts.push(track.reasonText);
+      // Rows stay clean: no reason, confidence or match text in the visible row.
       const override = overrideFor(track);
-      if (override === 'pinned') parts.push(pair('Закреплён', 'Pinned'));
-      else if (override === 'excluded') parts.push(pair('Исключён', 'Excluded'));
-      if (parts.length) {
-        const text = parts.join(' · ');
-        row.title = text;
-        row.setAttribute('aria-description', text);
-      }
+      if (override === 'pinned') row.setAttribute('aria-description', pair('Закреплён вручную', 'Pinned manually'));
+      else if (override === 'excluded') row.setAttribute('aria-description', pair('Исключён вручную', 'Excluded manually'));
       row.dataset.orbitDecorated = '1';
     }
   }
@@ -814,43 +907,227 @@ const OrbitPlaylists = (() => {
   function paintToolbar() {
     if (!toolbar) return;
     setText('orbitBack', pair('← К подборкам', '← Back to playlists'));
-    setText('orbitAddCurrent', pair('＋ Текущий трек', '＋ Current track'));
     setText('orbitRefresh', pair('↻ Обновить', '↻ Refresh'));
     setText('orbitShuffle', pair('⤨ Перемешать', '⤨ Shuffle'));
-    setText('orbitHistory', pair('История', 'History'));
-    setText('orbitEdit', pair('Переименовать', 'Rename'));
-    setText('orbitDelete', pair('Удалить', 'Delete'));
-    setText('orbitCurrent', pair('К текущей версии', 'To current version'));
-    if (!metaBox) return;
-    metaBox.replaceChildren();
-    if (!current) return;
-    metaBox.append(badge(typeLabel(current.type), 'type'));
-    const version = detail?.version;
-    if (version?.version != null) metaBox.append(badge(pair('Версия ', 'v') + version.version, 'muted'));
-    if (version?.itemCount != null) metaBox.append(el('span', 'orbitMetaText', count(Number(version.itemCount) || 0, 'track')));
-    const state = statusInfo(current);
-    if (state) metaBox.append(badge(state.text, state.kind));
-    if (readOnly) metaBox.append(badge(pair('Только чтение', 'Read only'), 'warning'));
-    const unavailable = Math.max(0, (detail?.items?.length || 0) - playable.length);
-    if (unavailable) metaBox.append(el('span', 'orbitMetaText', pair('Недоступно: ', 'Unavailable: ') + unavailable));
-
-    const showAdd = Boolean(current.type === 'manual' && !readOnly);
-    const showEdit = showAdd;
-    const showRefresh = Boolean(current.type === 'smart' && !readOnly);
-    const toggle = (id, show) => {
-      const node = byId(id);
-      if (node) node.hidden = !show;
-    };
-    toggle('orbitAddCurrent', showAdd);
-    toggle('orbitRefresh', showRefresh);
-    toggle('orbitEdit', showEdit);
-    toggle('orbitDelete', showEdit);
-    toggle('orbitCurrent', readOnly);
-    const historyButton = byId('orbitHistory');
-    if (historyButton) historyButton.disabled = !(detail?.versions?.length);
+    const refreshButton = byId('orbitRefresh');
+    if (refreshButton) {
+      refreshButton.hidden = !(current && current.type === 'smart' && !readOnly);
+      refreshButton.disabled = !current || isGenerating(current.id);
+    }
     const shuffleButton = byId('orbitShuffle');
     if (shuffleButton) shuffleButton.disabled = !playable.length;
+    paintNovelty();
+    paintListMenu();
+    paintProgress();
+    paintRunControls();
     toolbar.hidden = false;
+  }
+
+  function paintRunControls() {
+    const refreshButton = byId('orbitRefresh');
+    if (refreshButton) refreshButton.disabled = !current || current.type !== 'smart' || readOnly || isGenerating(current.id);
+    for (const button of document.querySelectorAll?.('.orbitMenuRefresh') || []) {
+      button.disabled = isGenerating(button.dataset?.playlistId);
+    }
+  }
+
+  function paintListMenu() {
+    if (!listMenuPanel) return;
+    listMenuPanel.replaceChildren();
+    if (!current) return;
+    const action = (label, work, disabled = false, danger = false) => {
+      const button = el('button', '', label);
+      button.type = 'button';
+      button.disabled = disabled;
+      if (danger) button.classList.add('is-danger');
+      button.onclick = (event) => {
+        event.stopPropagation();
+        if (listMenu) listMenu.open = false;
+        guarded(button, work);
+      };
+      listMenuPanel.append(button);
+      return button;
+    };
+    action(pair('История', 'History'), () => openHistory(current), !(detail?.versions?.length));
+    if (readOnly) {
+      action(pair('К текущей версии', 'To current version'), () => openPlaylist(current.id));
+      return;
+    }
+    if (current.type === 'smart') {
+      action(current.active === false ? pair('Возобновить обновления', 'Resume updates') : pair('Приостановить обновления', 'Pause updates'),
+        () => toggleActive(current));
+      return;
+    }
+    action(pair('＋ Текущий трек', '＋ Current track'), () => addCurrentToPlaylist(current));
+    action(pair('Переименовать', 'Rename'), () => openRename(current));
+    action(pair('Удалить', 'Delete'), () => deletePlaylist(current), false, true);
+  }
+
+  function paintNovelty() {
+    if (!noveltyBox) return;
+    const isMix = Boolean(current && String(current.systemKey || '') === 'mix_day' && current.type === 'smart');
+    noveltyBox.hidden = !isMix || noveltyFailed;
+    if (!isMix || noveltyFailed) return;
+    if (!noveltyPrefs) noveltyPrefs = { mixNovelty: 50, minItems: 10 };
+    const target = Math.max(0, Math.min(100, Math.round(Number(noveltyPrefs.mixNovelty)) || 0));
+    if (noveltyRange) noveltyRange.value = String(target);
+    if (noveltyValue) noveltyValue.textContent = String(target);
+    if (!noveltyRatioBox) return;
+    const summary = noveltySummary(detail?.items || []);
+    if (summary.total > 0) {
+      const familiar = Math.round((summary.familiar / summary.total) * 100);
+      noveltyRatioBox.textContent = pair('знакомое ', 'familiar ') + familiar + '% · ' +
+        pair('новое ', 'new ') + (100 - familiar) + '%';
+    } else {
+      noveltyRatioBox.textContent = '';
+    }
+  }
+
+  async function loadNovelty() {
+    if (!noveltyBox) return;
+    if (noveltyLoading) return noveltyLoading;
+    noveltyLoading = (async () => {
+      try {
+        const value = await ipc('playlist-novelty-get');
+        const mix = Number(value && typeof value === 'object' ? value.mixNovelty : value);
+        if (!Number.isFinite(mix)) throw new Error('invalid-novelty');
+        noveltyPrefs = { mixNovelty: Math.max(0, Math.min(100, Math.round(mix))), minItems: Number(value?.minItems) || 10 };
+        noveltyFailed = false;
+      } catch {
+        noveltyFailed = true;
+      } finally {
+        noveltyLoading = null;
+        paintNovelty();
+      }
+    })();
+    return noveltyLoading;
+  }
+
+  async function saveNovelty(value) {
+    const target = Math.max(0, Math.min(100, Math.round(Number(value))));
+    const previous = noveltyPrefs;
+    noveltyPrefs = { ...(noveltyPrefs || { minItems: 10 }), mixNovelty: target };
+    paintNovelty();
+    try {
+      const result = await ipc('playlist-novelty-set', target);
+      const mix = Number(result && typeof result === 'object' ? result.mixNovelty : result);
+      if (Number.isFinite(mix)) noveltyPrefs = { ...(noveltyPrefs || {}), mixNovelty: Math.max(0, Math.min(100, Math.round(mix))) };
+      noveltyFailed = false;
+      paintNovelty();
+    } catch (cause) {
+      noveltyPrefs = previous;
+      paintNovelty();
+      fail(cause);
+    }
+  }
+
+  function progressLabel(progress) {
+    if (!progress) return '';
+    const stage = String(progress.stage || '');
+    let text;
+    if (stage === 'pool') text = pair('Собираю кандидатов', 'Collecting candidates');
+    else if (stage === 'select') text = pair('Отбираю треки', 'Selecting tracks');
+    else if (stage === 'resolve') text = pair('Проверяю каталог', 'Checking the catalog');
+    else if (stage === 'commit') text = pair('Сохраняю версию', 'Saving a version');
+    else if (stage === 'start') text = pair('Готовлю обновление', 'Preparing an update');
+    else text = pair('Обновляю подборку', 'Updating the playlist');
+    const playlist = current && String(current.id) === String(progress.playlistId)
+      ? current
+      : cards.find((item) => String(item.id) === String(progress.playlistId));
+    const prefix = playlist?.name ? playlist.name + ' · ' : '';
+    const bits = [];
+    if (stage === 'pool' && Number(progress.candidates) > 0) bits.push(String(progress.candidates));
+    if (stage === 'select') {
+      if (Number(progress.candidates) > 0) bits.push(String(progress.candidates));
+      if (Number(progress.target) > 0) bits.push(String(progress.target));
+    }
+    if (stage === 'resolve' && Number(progress.candidates) > 0) {
+      bits.push((Number(progress.matched) || 0) + '/' + progress.candidates);
+    }
+    return prefix + text + (bits.length ? ' · ' + bits.join(' / ') : '') + '…';
+  }
+
+  function currentProgress() {
+    if (mode === 'list' && current) {
+      const own = runningFor(current.id);
+      if (own) return own;
+    }
+    return activeProgress;
+  }
+
+  function paintProgress() {
+    if (!activeProgress || !runs.has(String(activeProgress.playlistId))) {
+      activeProgress = runs.values().next().value || null;
+    }
+    const progress = currentProgress();
+    if (progress) activeProgress = progress;
+    const text = progress ? progressLabel(progress) : '';
+    const cancelling = Boolean(progress?.cancelling);
+    for (const box of progressBoxes) {
+      if (!box) continue;
+      box.hidden = !progress;
+      const label = box.querySelector?.('.orbitProgressText');
+      if (label) label.textContent = text;
+      const cancel = box.querySelector?.('.orbitProgressCancel');
+      if (cancel) {
+        cancel.textContent = cancelling ? pair('Отменяю…', 'Cancelling…') : pair('Отмена', 'Cancel');
+        cancel.disabled = cancelling;
+      }
+    }
+    paintRunControls();
+  }
+
+  async function cancelGeneration() {
+    const progress = currentProgress();
+    if (!progress) return;
+    const id = progress.playlistId;
+    progress.cancelling = true;
+    paintProgress();
+    try {
+      const cancelled = await ipc('playlist-cancel', id);
+      if (!cancelled) {
+        progress.cancelling = false;
+        paintProgress();
+      }
+    } catch (cause) {
+      progress.cancelling = false;
+      paintProgress();
+      fail(cause);
+    }
+  }
+
+  function handleProgress(value) {
+    if (!value || typeof value !== 'object') return;
+    const id = value.playlistId ?? value.id;
+    if (id === undefined || id === null) return;
+    const key = String(id);
+    if (value.stage === 'done') {
+      runs.delete(key);
+      if (String(activeProgress?.playlistId) === key) activeProgress = null;
+      paintProgress();
+      const manual = manualRuns.has(key);
+      const result = value.result;
+      if (manual) return;
+      if (result === 'updated') {
+        activeProgress = null;
+        void afterGeneration(id);
+      } else if (result === 'failed') {
+        inform(pair('Не удалось обновить подборку. Оставлена предыдущая версия.',
+          'Could not update the playlist. The previous version is kept.'), 'info');
+      } else if (result === 'cancelled') {
+        inform(pair('Обновление отменено.', 'Update cancelled.'), 'info');
+      }
+      return;
+    }
+    runs.set(key, { ...value, playlistId: id });
+    activeProgress = runs.get(key);
+    paintProgress();
+  }
+
+  async function afterGeneration(id) {
+    const same = mode === 'list' && current && String(current.id) === String(id);
+    await loadCards(true);
+    if (same && !readOnly) await reloadCurrent();
   }
 
   function openCreate(thenAdd = null) {
@@ -951,7 +1228,7 @@ const OrbitPlaylists = (() => {
   function openAddDialog(track) {
     if (!track || track.id == null) return;
     pendingAddTrack = track;
-    setText('orbitAddTrack', [track.title, track.artist].filter(Boolean).join(' — '));
+    setText('orbitAddTrack', [track.title, artistText(track)].filter(Boolean).join(' — '));
     setText('orbitAddHint', pair('Загружаю ручные плейлисты…', 'Loading manual playlists…'));
     if (addList) addList.replaceChildren();
     if (!addDialog) return;
@@ -974,7 +1251,7 @@ const OrbitPlaylists = (() => {
           button.type = 'button';
           button.append(
             el('strong', '', playlist.name || pair('Без названия', 'Untitled')),
-            el('small', '', typeLabel(playlist.type) + (playlist.version?.itemCount != null ? ' · ' + count(Number(playlist.version.itemCount) || 0, 'track') : '')),
+            el('small', '', playlist.version?.itemCount != null ? count(Number(playlist.version.itemCount) || 0, 'track') : ''),
           );
           button.onclick = () => { addTrackToPlaylist(playlist.id, wanted, button); };
           addList.append(button);
@@ -1105,7 +1382,13 @@ const OrbitPlaylists = (() => {
     statusBox = byId('orbitStatus');
     autoToggle = byId('orbitAuto');
     toolbar = byId('orbitToolbar');
-    metaBox = byId('orbitMeta');
+    listMenu = byId('orbitMenu');
+    listMenuPanel = byId('orbitMenuPanel');
+    noveltyBox = byId('orbitNovelty');
+    noveltyRange = byId('orbitNoveltyRange');
+    noveltyValue = byId('orbitNoveltyValue');
+    noveltyRatioBox = byId('orbitNoveltyRatio');
+    progressBoxes = [byId('orbitProgress'), byId('orbitProgressList')].filter(Boolean);
     rows = byId('rows');
     music = document.querySelector('.music');
 
@@ -1125,13 +1408,15 @@ const OrbitPlaylists = (() => {
     byId('orbitNav')?.addEventListener('click', showCards);
     byId('orbitCreate')?.addEventListener('click', () => openCreate());
     byId('orbitBack')?.addEventListener('click', showCards);
-    byId('orbitAddCurrent')?.addEventListener('click', () => guarded(byId('orbitAddCurrent'), addCurrentTrack));
-    byId('orbitRefresh')?.addEventListener('click', () => guarded(byId('orbitRefresh'), () => current && refreshPlaylist(current)));
+    byId('orbitRefresh')?.addEventListener('click', () => { if (current) refreshPlaylist(current); });
     byId('orbitShuffle')?.addEventListener('click', shuffleAll);
-    byId('orbitHistory')?.addEventListener('click', () => current && openHistory(current));
-    byId('orbitEdit')?.addEventListener('click', () => current && openRename(current));
-    byId('orbitDelete')?.addEventListener('click', () => guarded(byId('orbitDelete'), () => current && deletePlaylist(current)));
-    byId('orbitCurrent')?.addEventListener('click', () => { if (current) openPlaylist(current.id); });
+    for (const box of progressBoxes) {
+      box.querySelector?.('.orbitProgressCancel')?.addEventListener('click', () => cancelGeneration());
+    }
+    noveltyRange?.addEventListener('input', () => {
+      if (noveltyValue) noveltyValue.textContent = String(noveltyRange.value);
+    });
+    noveltyRange?.addEventListener('change', () => saveNovelty(noveltyRange.value));
     autoToggle?.addEventListener('change', () => setAuto(autoToggle.checked));
 
     byId('orbitEditForm')?.addEventListener('submit', submitEdit);
@@ -1156,7 +1441,7 @@ const OrbitPlaylists = (() => {
     });
 
     document.addEventListener('click', (event) => {
-      for (const menu of document.querySelectorAll('.orbitCardMenu[open]')) {
+      for (const menu of document.querySelectorAll('.orbitCardMenu[open], .orbitMenu[open]')) {
         if (!menu.contains(event.target)) menu.open = false;
       }
       Promise.resolve().then(() => {
@@ -1184,8 +1469,9 @@ const OrbitPlaylists = (() => {
       if (mode === 'cards') {
         paintCards();
         paintAuto();
+        paintProgress();
         setText('sectionTitle', pair('Моя орбита', 'My Orbit'));
-        setText('sectionCaption', pair('ТВОИ ПОДБОРКИ · ЛОКАЛЬНО', 'YOUR PLAYLISTS · LOCAL'));
+        setText('sectionCaption', '');
       } else if (mode === 'list' && current) {
         setText('sectionTitle', current.name || pair('Подборка', 'Playlist'));
         setText('sectionCaption', listCaption());
@@ -1197,6 +1483,7 @@ const OrbitPlaylists = (() => {
       if (mode === 'cards') void loadCards(true);
       else if (mode === 'list' && current && !readOnly) void reloadCurrent();
     });
+    window.desktop?.onPlaylistProgress?.((value) => handleProgress(value));
 
     paintLabels();
     paintAuto();

@@ -41,6 +41,20 @@
     <p class="tasteHint" id="tasteHint"></p>
     <p class="tasteStatus" id="tasteStatus" role="status" aria-live="polite"></p>
   </div>
+  <div class="playlistsDiagnostics" id="playlistsDiagnostics" data-no-i18n aria-labelledby="playlistsDiagnosticsTitle">
+    <h3 id="playlistsDiagnosticsTitle"></h3>
+    <p class="playlistsDiagMeta" id="playlistsDiagnosticsMeta"></p>
+    <p class="playlistsDiagMin">
+      <label for="playlistsDiagnosticsMin" id="playlistsDiagnosticsMinLabel">Минимальный размер подборки</label>
+      <input id="playlistsDiagnosticsMin" type="number" min="1" max="200" step="1" inputmode="numeric">
+      <button id="playlistsDiagnosticsMinSave" type="button">Сохранить</button>
+    </p>
+    <p class="playlistsDiagStatus" id="playlistsDiagnosticsMinStatus" role="status" aria-live="polite"></p>
+    <div class="playlistsDiagList" id="playlistsDiagnosticsList"></div>
+    <p class="playlistsDiagHint" id="playlistsDiagnosticsHint"></p>
+    <div class="playlistsDiagActions"><button id="playlistsDiagnosticsRefresh" type="button">Обновить</button></div>
+    <p class="playlistsDiagStatus" id="playlistsDiagnosticsStatus" role="status" aria-live="polite"></p>
+  </div>
   <div class="loginActions">
     <button id="musicGraphRefresh" type="button">Обновить</button>
     <button id="musicGraphClearCache" type="button" disabled>Очистить кэш</button>

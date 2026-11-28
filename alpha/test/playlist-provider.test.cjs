@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPlaylistProvider, sanitizeTrack } = require('../src/playlists/provider.cjs');
+const { createPlaylistProvider, sanitizeTrack, REJECTION_REASONS } = require('../src/playlists/provider.cjs');
 
 const recordingId = '55fda018-552c-4616-aced-2b4f7065e4a7';
 const secondRecordingId = '0b6ad0ba-2ef2-4d1f-9dee-0ca2f1d5c7cc';
@@ -407,4 +407,363 @@ test('the exported sanitizer keeps only display fields and safe artwork', () => 
   assert.equal(sanitizeTrack({ id: '83', cover: localCover }, 'zvuk').cover, localCover);
   assert.equal(sanitizeTrack({ id: '83', source: 'other' }, 'other'), null);
   assert.equal(sanitizeTrack({ id: 'nodigits' }, 'local'), null);
+});
+
+let recordingSequence = 0;
+function nextMbid() {
+  recordingSequence += 1;
+  return 'aaaaaaaa-aaaa-4aaa-8aaa-' + String(recordingSequence).padStart(12, '0');
+}
+
+test('a stored Zvuk mapping is reused before any search, skips unresolved ids and stays read-only', async () => {
+  const searches = [];
+  const fetches = [];
+  const automatic = [];
+  const mappingCalls = [];
+  const provider = createPlaylistProvider({
+    connected: true,
+    searchZvuk: async (query) => { searches.push(query); return []; },
+    tracksZvuk: async (ids) => {
+      fetches.push([...ids]);
+      const leaky = {
+        url: 'https://cdn.example.test/stream?token=' + secret,
+        path: 'C:/Music/private.mp3',
+        fileName: 'private.mp3',
+        folder: 'C:/Music',
+        token: secret,
+      };
+      if (ids.includes('84')) return [catalogTrack('84', leaky)];
+      return [catalogTrack('83', leaky)];
+    },
+    graph: {
+      async findProviderMappings(id, providerName) {
+        mappingCalls.push([id, providerName]);
+        if (id === recordingId) {
+          return [
+            // An id the catalog cannot resolve must be skipped, not guessed.
+            { providerId: '999', providerParentId: '7', confidence: 'confirmed' },
+            { providerId: '83', providerParentId: '5', confidence: 'metadata' },
+          ];
+        }
+        return [{ providerId: '84', providerParentId: '6', confidence: 'confirmed' }];
+      },
+      async findRecordingByMbid(id) { return id === recordingId ? { id: 42 } : { id: 43 }; },
+      async recordAutomaticMapping(...args) { automatic.push(args); return true; },
+    },
+  });
+
+  const unresolved = await provider.resolveDiscovery(candidate());
+  assert.ok(unresolved);
+  assert.equal(unresolved.provider, 'zvuk');
+  assert.equal(unresolved.providerTrackId, '83');
+  assert.equal(unresolved.providerParentId, '5');
+  assert.equal(unresolved.confidence, 'metadata');
+  assert.equal(unresolved.recordingId, 42);
+  assert.deepEqual(fetches, [['999', '83']]);
+  privateKeys(unresolved);
+
+  // A report match also reuses the stored mapping before trusting its choice.
+  const matchedCandidate = await provider.resolveDiscovery(candidate({
+    id: secondRecordingId,
+    match: matched(catalogTrack('84')),
+  }));
+  assert.equal(matchedCandidate.providerTrackId, '84');
+  assert.equal(matchedCandidate.providerParentId, '6');
+  assert.equal(matchedCandidate.confidence, 'confirmed');
+  assert.equal(matchedCandidate.recordingId, 43);
+
+  assert.deepEqual(mappingCalls, [
+    [recordingId, 'zvuk'],
+    [secondRecordingId, 'zvuk'],
+  ]);
+  assert.deepEqual(searches, [], 'mapping reuse must not call Zvuk search');
+  assert.deepEqual(automatic, [], 'an existing mapping must not be rewritten');
+});
+
+test('a failed mapping fetch falls back to the report choice or to bounded search', async () => {
+  let searches = 0;
+  let automatic = 0;
+  const provider = createPlaylistProvider({
+    connected: true,
+    tracksZvuk: async () => { throw new Error('zvuk:unavailable'); },
+    searchZvuk: async () => { searches++; return [catalogTrack('85')]; },
+    graph: {
+      findProviderMappings() { return [{ providerId: '83', confidence: 'confirmed' }]; },
+      findRecordingByMbid() { return { id: 50 }; },
+      recordAutomaticMapping() { automatic++; return true; },
+    },
+  });
+
+  const fromChoice = await provider.resolveDiscovery(candidate({ match: matched(catalogTrack('84')) }));
+  assert.equal(fromChoice.providerTrackId, '84');
+  assert.equal(searches, 0, 'the report choice still avoids an extra search');
+  assert.equal(automatic, 1);
+
+  const fromSearch = await provider.resolveDiscovery(candidate({ id: secondRecordingId }));
+  assert.equal(fromSearch.providerTrackId, '85');
+  assert.equal(searches, 1);
+});
+
+test('fallback search uses at most three deduplicated query variants', async () => {
+  const queries = [];
+  const provider = createPlaylistProvider({
+    connected: true,
+    searchZvuk: async (query) => { queries.push(query); return []; },
+  });
+
+  const featId = nextMbid();
+  const feat = {
+    ...metadata(featId),
+    title: 'Crownless (feat. Guest)',
+    artistCredit: 'Nightwish & Friends',
+    artists: [{ id: '00a9f935-ba93-4fc8-a33a-993abe9c936b', credit: 'Nightwish & Friends' }],
+  };
+  assert.equal(await provider.resolveDiscovery({ id: featId, recording: feat }), null);
+  assert.deepEqual(queries, [
+    'Crownless (feat. Guest) Nightwish & Friends',
+    'crownless nightwish and friends',
+    'crownless nightwish and friends wishmaster',
+  ]);
+  assert.equal(new Set(queries).size, queries.length);
+  assert.equal(provider.lastRejection(featId), 'not-found');
+
+  queries.length = 0;
+  const simpleId = nextMbid();
+  assert.equal(await provider.resolveDiscovery({ id: simpleId, recording: metadata(simpleId) }), null);
+  // The normalized exact query collapses into the exact query; only the album
+  // variant remains distinct.
+  assert.deepEqual(queries, [
+    'Crownless Nightwish',
+    'crownless nightwish wishmaster',
+  ]);
+});
+
+test('every rejection is classified with the diagnostic vocabulary', async () => {
+  assert.deepEqual(REJECTION_REASONS, [
+    'not-found', 'ambiguous', 'title-mismatch', 'artist-mismatch',
+    'duration-mismatch', 'edition-mismatch', 'insufficient-metadata', 'network',
+  ]);
+
+  async function classify(search, overrides = {}) {
+    const id = nextMbid();
+    const searches = [];
+    const provider = createPlaylistProvider({
+      connected: true,
+      searchZvuk: async (query, signal) => {
+        searches.push(query);
+        return search(query, signal);
+      },
+    });
+    const result = await provider.resolveDiscovery({
+      id,
+      recording: { ...metadata(id), ...overrides },
+    });
+    assert.equal(result, null);
+    return { reason: provider.lastRejection(id), searches };
+  }
+
+  assert.equal((await classify(async () => [])).reason, 'not-found');
+  assert.equal((await classify(async () => [catalogTrack('1'), catalogTrack('2')])).reason, 'ambiguous');
+  assert.equal((await classify(async () => [catalogTrack('3', { title: 'Ghost Love Score' })])).reason, 'title-mismatch');
+  assert.equal((await classify(async () => [catalogTrack('4', {
+    artist: 'Other Artist',
+    artists: [{ id: '9', title: 'Other Artist' }],
+  })])).reason, 'artist-mismatch');
+  assert.equal((await classify(async () => [catalogTrack('5', { duration: 500 })])).reason, 'duration-mismatch');
+  assert.equal((await classify(async () => [catalogTrack('6', { title: 'Crownless (Live)' })])).reason, 'edition-mismatch');
+  assert.equal((await classify(async () => [catalogTrack('7', { title: 'Crownless (Deluxe Edition)' })])).reason, 'edition-mismatch');
+
+  const insufficient = await classify(async () => [], { artistCredit: '', artists: [] });
+  assert.equal(insufficient.reason, 'insufficient-metadata');
+  assert.deepEqual(insufficient.searches, [], 'missing metadata must not waste a catalog request');
+
+  assert.equal((await classify(async () => { throw new Error('zvuk:unavailable'); })).reason, 'network');
+});
+
+test('review without a mapping and not-found stay final: no catalog search', async () => {
+  const calls = { mappings: 0, tracks: 0, searches: 0, automatic: 0 };
+  const provider = createPlaylistProvider({
+    connected: true,
+    searchZvuk: async () => { calls.searches++; return []; },
+    tracksZvuk: async () => { calls.tracks++; return []; },
+    graph: {
+      findProviderMappings() { calls.mappings++; return []; },
+      findRecordingByMbid() { return { id: 1 }; },
+      recordAutomaticMapping() { calls.automatic++; return true; },
+    },
+  });
+
+  const review = await provider.resolveDiscovery(candidate({
+    match: { status: 'review', choice: null, options: [{ track: catalogTrack('83'), confidence: 'review' }] },
+  }));
+  assert.equal(review, null);
+  assert.equal(provider.lastRejection(recordingId), 'ambiguous');
+  assert.deepEqual(calls, { mappings: 1, tracks: 0, searches: 0, automatic: 0 });
+
+  const notFound = await provider.resolveDiscovery(candidate({
+    id: secondRecordingId,
+    match: { status: 'not-found', choice: null, options: [] },
+  }));
+  assert.equal(notFound, null);
+  assert.equal(provider.lastRejection(secondRecordingId), 'not-found');
+  // not-found is final and does not even read mappings.
+  assert.deepEqual(calls, { mappings: 1, tracks: 0, searches: 0, automatic: 0 });
+
+  // A malformed matched answer that only carries a review option is never chosen.
+  let malformedSearches = 0;
+  const noGraph = createPlaylistProvider({
+    connected: true,
+    searchZvuk: async () => { malformedSearches++; return [catalogTrack('83')]; },
+  });
+  const malformed = await noGraph.resolveDiscovery(candidate({ match: matched(catalogTrack('83'), 'review') }));
+  assert.equal(malformed, null);
+  assert.equal(noGraph.lastRejection(recordingId), 'ambiguous');
+  assert.equal(malformedSearches, 0);
+});
+
+test('a review answer reuses a confirmed mapping without searching', async () => {
+  let searches = 0;
+  let fetches = 0;
+  let automatic = 0;
+  let mappingReads = 0;
+  const provider = createPlaylistProvider({
+    connected: true,
+    searchZvuk: async () => { searches++; return []; },
+    tracksZvuk: async (ids) => { fetches++; return ids.map((id) => catalogTrack(id)); },
+    graph: {
+      findProviderMappings() {
+        mappingReads++;
+        return [{ providerId: '83', providerParentId: '5', confidence: 'confirmed' }];
+      },
+      findRecordingByMbid() { return { id: 77 }; },
+      recordAutomaticMapping() { automatic++; return false; },
+    },
+  });
+
+  const item = await provider.resolveDiscovery(candidate({
+    match: { status: 'review', choice: null, options: [{ track: catalogTrack('84'), confidence: 'review' }] },
+  }));
+  assert.ok(item);
+  assert.equal(item.providerTrackId, '83');
+  assert.equal(item.providerParentId, '5');
+  assert.equal(item.confidence, 'confirmed');
+  assert.equal(item.recordingId, 77);
+  assert.equal(provider.lastRejection(recordingId), null);
+  assert.equal(searches, 0);
+  assert.equal(fetches, 1);
+  assert.equal(automatic, 0, 'mapping reuse stays read-only');
+  assert.equal(mappingReads, 1);
+
+  // not-found does not consult the mapping at all.
+  const notFound = await provider.resolveDiscovery(candidate({
+    id: secondRecordingId,
+    match: { status: 'not-found', choice: null, options: [] },
+  }));
+  assert.equal(notFound, null);
+  assert.equal(provider.lastRejection(secondRecordingId), 'not-found');
+  assert.equal(mappingReads, 1);
+  assert.equal(fetches, 1);
+});
+
+test('catalog track lookups are cached per provider with display fields only', async () => {
+  let fetches = 0;
+  const provider = createPlaylistProvider({
+    connected: true,
+    searchZvuk: async () => { throw new Error('search must not run'); },
+    tracksZvuk: async () => {
+      fetches++;
+      return [catalogTrack('83', {
+        url: 'https://cdn.example.test/stream?token=' + secret,
+        streamUrl: 'https://cdn.example.test/stream',
+        path: 'C:/Music/private.mp3',
+        fileName: 'private.mp3',
+        folder: 'C:/Music',
+        token: secret,
+      })];
+    },
+    graph: {
+      findProviderMappings() { return [{ providerId: '83', confidence: 'metadata' }]; },
+      findRecordingByMbid() { return { id: 42 }; },
+    },
+  });
+
+  const first = await provider.resolveDiscovery(candidate());
+  const second = await provider.resolveDiscovery(candidate());
+  privateKeys(first);
+  privateKeys(second);
+  assert.deepEqual(second.track, first.track);
+  assert.equal(fetches, 1, 'repeat reuse must hit the per-provider track cache');
+});
+
+test('the per-provider track cache is bounded and evicts the oldest entry', async () => {
+  let fetches = 0;
+  const byRecording = new Map();
+  for (let index = 1; index <= 501; index++) byRecording.set(nextMbid(), String(index));
+  const provider = createPlaylistProvider({
+    tracksZvuk: async (ids) => {
+      fetches++;
+      return ids.map((id) => catalogTrack(id));
+    },
+    graph: {
+      findProviderMappings(id) { return [{ providerId: byRecording.get(id), confidence: 'confirmed' }]; },
+      findRecordingByMbid(id) { return { id: Number(byRecording.get(id)) || null }; },
+    },
+  });
+
+  for (const id of byRecording.keys()) {
+    const item = await provider.resolveDiscovery({ id, recording: metadata(id) });
+    assert.ok(item);
+  }
+  assert.equal(fetches, 501);
+
+  const oldest = byRecording.keys().next().value;
+  const refetched = await provider.resolveDiscovery({ id: oldest, recording: metadata(oldest) });
+  assert.ok(refetched);
+  assert.equal(fetches, 502, 'the oldest id was evicted at the 500-entry bound');
+});
+
+test('a reused confirmed mapping is read-only even when a matched report disagrees', async () => {
+  const mapping = { providerId: '83', providerParentId: '5', confidence: 'confirmed' };
+  const automatic = [];
+  const provider = createPlaylistProvider({
+    connected: true,
+    searchZvuk: async () => { throw new Error('search must not run'); },
+    tracksZvuk: async (ids) => {
+      assert.deepEqual(ids, ['83']);
+      return [catalogTrack('83')];
+    },
+    graph: {
+      findProviderMappings() { return [mapping]; },
+      findRecordingByMbid() { return { id: 9 }; },
+      recordAutomaticMapping(...args) { automatic.push(args); return false; },
+    },
+  });
+
+  const item = await provider.resolveDiscovery(candidate({ match: matched(catalogTrack('84')) }));
+  assert.equal(item.providerTrackId, '83');
+  assert.equal(item.confidence, 'confirmed');
+  assert.equal(item.recordingId, 9);
+  assert.deepEqual(automatic, []);
+  assert.deepEqual(mapping, { providerId: '83', providerParentId: '5', confidence: 'confirmed' });
+});
+
+test('cancellation interrupts an in-flight mapping fetch', async () => {
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  let calls = 0;
+  const controller = new AbortController();
+  const provider = createPlaylistProvider({
+    graph: { findProviderMappings() { return [{ providerId: '83', confidence: 'confirmed' }]; } },
+    tracksZvuk: () => {
+      calls++;
+      startedResolve();
+      return new Promise(() => {});
+    },
+  });
+
+  const pending = provider.resolveDiscovery(candidate(), { signal: controller.signal });
+  await started;
+  controller.abort(new Error('cancelled'));
+  await assert.rejects(pending, /cancelled/);
+  assert.equal(calls, 1);
 });

@@ -23,14 +23,10 @@
   min-width: 0;
 }
 #orbitHeading {
-  margin: 6px 0 4px;
-}
-#orbitLead {
-  max-width: 640px;
   margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.55;
+}
+#sectionCaption:empty {
+  display: none;
 }
 .orbitHeadActions {
   display: flex;
@@ -86,9 +82,19 @@
   border-radius: 12px;
   background: var(--surface);
   box-shadow: 0 3px 0 color-mix(in srgb, var(--page), #000 25%);
+  cursor: pointer;
+  transition: border-color .15s, background .15s, transform .15s;
 }
-.orbitCard.is-error {
-  border-color: color-mix(in srgb, var(--orange), transparent 45%);
+.orbitCard:hover {
+  border-color: color-mix(in srgb, var(--teal), transparent 25%);
+  background: var(--surface2);
+}
+.orbitCard:active {
+  transform: translateY(1px);
+}
+.orbitCard:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 3px;
 }
 .orbitCardTop {
   display: grid;
@@ -149,12 +155,6 @@
   line-height: 1.45;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-}
-.orbitBadges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  min-height: 18px;
 }
 .orbitBadge {
   display: inline-flex;
@@ -310,19 +310,83 @@
   box-shadow: none;
   font-size: 11px;
 }
-.orbitMeta {
+.orbitToolbarMain {
   display: flex;
-  align-items: center;
   flex: 1;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 10px;
   min-width: 0;
 }
-.orbitMetaText {
+.orbitNovelty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 11px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 999px;
+  background: var(--surface);
+}
+.orbitNovelty[hidden],
+.orbitProgress[hidden] {
+  display: none;
+}
+.orbitNoveltyLabel {
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.orbitNovelty input[type="range"] {
+  width: 108px;
+  margin: 0;
+  accent-color: var(--teal);
+}
+.orbitNovelty output {
+  min-width: 2ch;
+  color: var(--ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.orbitNoveltyRatio {
   color: var(--muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.orbitNoveltyRatio:empty {
+  display: none;
+}
+.orbitProgress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+}
+#orbitProgress {
+  width: fit-content;
+  margin: 10px 0 0;
+}
+.orbitProgressText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orbitProgressCancel {
+  padding: 3px 9px;
+  border-color: var(--soft-edge);
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
 }
 .orbitListActions {
   display: flex;
@@ -330,6 +394,7 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
+  margin-left: auto;
 }
 .orbitListActions button {
   padding: 6px 10px;
@@ -338,9 +403,78 @@
   box-shadow: none;
   font-size: 11px;
 }
-#orbitDelete {
+.orbitMenu {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.orbitMenu > summary {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--soft-edge);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  list-style: none;
+  cursor: pointer;
+}
+.orbitMenu > summary::-webkit-details-marker {
+  display: none;
+}
+.orbitMenu[open] > summary,
+.orbitMenu > summary:hover {
+  border-color: var(--teal);
+  background: var(--surface2);
+  color: var(--teal);
+}
+.orbitMenuPanel {
+  position: absolute;
+  top: 37px;
+  right: 0;
+  z-index: 24;
+  display: grid;
+  gap: 2px;
+  min-width: 204px;
+  padding: 5px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--surface2);
+  box-shadow: 0 14px 34px #0007;
+}
+.orbitMenuPanel button {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+}
+.orbitMenuPanel button:hover,
+.orbitMenuPanel button:focus-visible {
+  background: var(--surface);
+}
+.orbitMenuPanel button.is-danger {
   color: #efb0a0;
-  border-color: #947663;
+}
+#trackMenu button.orbitMenuInfo,
+#trackMenu button.orbitMenuInfo:disabled {
+  opacity: 1;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  cursor: default;
+}
+#trackMenu button.orbitMenuInfo:hover {
+  background: transparent !important;
 }
 
 .orbitDialog {

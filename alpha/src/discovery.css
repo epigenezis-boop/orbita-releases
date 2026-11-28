@@ -282,3 +282,95 @@ body.settingsPage .tasteStatus {
   color: var(--muted);
   font-size: 11px;
 }
+.playlistsDiagnostics {
+  border-top: 1px solid var(--soft-edge);
+  margin: 14px 0 0;
+  padding-top: 12px;
+}
+.playlistsDiagnostics h3 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  margin: 0 0 6px;
+  color: var(--ink);
+}
+.playlistsDiagMeta,
+.playlistsDiagHint,
+.playlistsDiagStatus {
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.playlistsDiagList {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+.playlistsDiagMin {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.playlistsDiagMin input {
+  width: 76px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 7px;
+  background: var(--surface2);
+  color: var(--ink);
+  padding: 5px 7px;
+  font: inherit;
+}
+.playlistsDiagMin button {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+.playlistsDiagItem {
+  border: 1px solid var(--soft-edge);
+  border-radius: 8px;
+  background: var(--surface2);
+  padding: 8px 10px;
+}
+.playlistsDiagHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0 0 3px;
+}
+.playlistsDiagName {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.playlistsDiagVersion {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.playlistsDiagLine {
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.playlistsDiagLine.is-error {
+  color: var(--orange);
+}
+.playlistsDiagActions {
+  margin-top: 8px;
+}
+.playlistsDiagActions button {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+#playlistsDiagnosticsMeta:empty,
+#playlistsDiagnosticsHint:empty,
+#playlistsDiagnosticsStatus:empty,
+#playlistsDiagnosticsMinStatus:empty {
+  display: none;
+}

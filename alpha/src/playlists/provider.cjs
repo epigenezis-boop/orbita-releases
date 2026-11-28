@@ -19,6 +19,206 @@ const LOCAL_TRACK_ID = /^local-[\w-]+$/;
 const VOLNA_COVER = /^volna-media:\/\/cover\/[a-f0-9]{64}$/i;
 const HTTPS_COVER = /^https:\/\/[^\s]+$/i;
 
+// Every rejection surfaced to the engine/diagnostics must be one of these.
+const REJECTION_REASONS = Object.freeze([
+  'not-found', 'ambiguous', 'title-mismatch', 'artist-mismatch',
+  'duration-mismatch', 'edition-mismatch', 'insufficient-metadata', 'network',
+]);
+const REJECTION_SET = new Set(REJECTION_REASONS);
+const MAX_REJECTIONS = 500;
+// Bounded per-provider cache of sanitized catalog tracks keyed by Zvuk id. It is
+// intentionally memory-only: only sanitizeTrack output (display fields) is kept,
+// never raw rows, stream URLs, tokens, paths or headers.
+const TRACK_CACHE_LIMIT = 500;
+
+// Mirrors discovery/model.cjs version markers (plus `deluxe`, which catalogs
+// commonly append and which must never be silently substituted). Copied rather
+// than imported because the model does not export its normalization helpers and
+// this adapter must not change the shared matcher.
+const VERSIONS = [
+  ['live', /\blive\b|концерт|жив(ая|ой|ое)\s+запись/i],
+  ['remaster', /\bremaster(?:ed)?\b|ремастер/i],
+  ['remix', /\b(?:re)?mix(?:ed)?\b|ремикс/i],
+  ['acoustic', /\bacoustic\b|акуст/i],
+  ['instrumental', /\binstrumental\b|инструментал/i],
+  ['demo', /\bdemo\b|демо/i],
+  ['karaoke', /\bkaraoke\b|караоке/i],
+  ['cover', /\bcover\b|кавер/i],
+  ['deluxe', /\bdeluxe\b|делюкс/i],
+  ['edit', /\b(?:radio edit|edit|extended|alternate|version)\b|радиоверсия/i],
+  ['re-recorded', /\bre[\s-]?record(?:ed|ing)\b|перезапис/i],
+  ['sped-up', /\b(?:sped up|slowed|nightcore)\b/i],
+];
+
+function versionTags(...values) {
+  return VERSIONS.filter(([, pattern]) => values.some((value) => pattern.test(value || ''))).map(([name]) => name);
+}
+
+function baseTitle(value) {
+  return normalized(text(value).replace(/\s*(?:\([^()]*\)|\[[^\[\]]*\])\s*$/u, (suffix) =>
+    versionTags(suffix).length ? '' : suffix).replace(/\s+[-–—]\s+([^–—]+)$/u, (suffix) =>
+    versionTags(suffix).length ? '' : suffix));
+}
+
+function normalized(value) {
+  return text(value).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+// Remove "feat./ft./prod." decorations only. Edition markers (live, remaster,
+// deluxe, acoustic, ...) are deliberately preserved so the matcher can reject a
+// silently substituted edition.
+function stripFeature(value) {
+  return text(value)
+    .replace(/\s*[\(\[]\s*(?:feat|ft|featuring|prod|produced\s+by)\.?\s+[^)\]]*[\)\]]/gi, ' ')
+    .replace(/\s+(?:feat|ft|featuring|prod|produced\s+by)\.?\s+.*$/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Lowercase search form: trims, drops diacritics, unifies &/and and dashes,
+// removes punctuation. The visible/display metadata is never changed.
+function searchText(value) {
+  return stripFeature(value)
+    .normalize('NFKD').replace(/\p{M}/gu, '')
+    .replace(/[’']/g, '')
+    .replace(/&/g, ' and ')
+    .replace(/[‐‑‒–—―−]/g, '-')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function artistCreditOf(recording) {
+  const credit = text(recording?.artistCredit);
+  if (credit) return credit;
+  const artists = Array.isArray(recording?.artists) ? recording.artists : [];
+  return artists.map((entry) => text(entry?.credit) || text(entry?.name)).filter(Boolean).join(', ');
+}
+
+function primaryAlbum(recording) {
+  for (const key of ['releases', 'releaseGroups']) {
+    const entries = Array.isArray(recording?.[key]) ? recording[key] : [];
+    for (const entry of entries) {
+      const title = text(entry?.title);
+      if (title) return title;
+    }
+  }
+  return '';
+}
+
+// Matching input only: drops feat./prod. decorations so cleaned catalog titles
+// are not rejected by a decoration mismatch. Track display data is untouched and
+// no confidence is granted here; the shared matcher still decides.
+function cleanedRecording(recording) {
+  const title = text(recording?.title);
+  const credit = artistCreditOf(recording);
+  const cleanTitle = stripFeature(title) || title;
+  const cleanCredit = stripFeature(credit) || credit;
+  const artists = Array.isArray(recording?.artists) ? recording.artists.map((entry) => {
+    if (!entry || typeof entry !== 'object') return entry;
+    const name = text(entry.credit) || text(entry.name);
+    const clean = stripFeature(name);
+    return clean && clean !== name ? { ...entry, credit: clean } : entry;
+  }) : recording?.artists;
+  return { ...recording, title: cleanTitle, artistCredit: cleanCredit, artists };
+}
+
+function buildQueries(recording, cleaned) {
+  const rawTitle = text(recording?.title);
+  const rawArtist = text(recording?.artistCredit) || artistCreditOf(recording);
+  const title = text(cleaned?.title) || rawTitle;
+  const artist = text(cleaned?.artistCredit) || rawArtist;
+  const queries = [];
+  const seen = new Set();
+  const add = (query) => {
+    const value = typeof query === 'string' ? query.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+    if (!value) return;
+    // Case/whitespace dedupe only: a feat./prod. cleaned variant is deliberately
+    // distinct from the raw exact query and must still get its one attempt.
+    const key = value.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    queries.push(value);
+  };
+  // 1. Exact title + artist (the historical query, keeps old cache entries warm).
+  add((rawTitle.slice(0, 105) + ' ' + rawArtist.slice(0, 90)).trim());
+  // 2. Normalized title + artist.
+  add([searchText(title), searchText(artist)].filter(Boolean).join(' '));
+  // 3. Album-qualified normalized query.
+  const album = primaryAlbum(recording);
+  if (album) add([searchText(title), searchText(artist), searchText(album)].filter(Boolean).join(' '));
+  return queries.slice(0, 3);
+}
+
+function wantedArtists(recording) {
+  const artists = Array.isArray(recording?.artists)
+    ? recording.artists.map((entry) => normalized(entry?.credit)).filter(Boolean)
+    : [];
+  return new Set(artists.length ? artists : [normalized(recording?.artistCredit)].filter(Boolean));
+}
+
+// Explain why a non-empty result set was rejected. Never says "not-found"
+// unless every search actually returned nothing.
+function classifyRejection(recording, results, { review = false, network = false } = {}) {
+  if (review) return 'ambiguous';
+  if (!results.length) return network ? 'network' : 'not-found';
+
+  const title = normalized(recording?.title);
+  const credit = normalized(recording?.artistCredit);
+  const wanted = wantedArtists(recording);
+  const editions = versionTags(recording?.title, recording?.disambiguation).join();
+  let titleSeen = false;
+  let artistSeen = false;
+  let editionSeen = false;
+  let durationSeen = false;
+  let validSeen = false;
+
+  for (const track of results) {
+    if (!track || typeof track !== 'object' || Array.isArray(track)) continue;
+    if (typeof track.id !== 'string' || !ZVUK_TRACK_ID.test(track.id)) continue;
+    const trackTitle = normalized(track.title);
+    const titleOk = trackTitle === title || baseTitle(track.title) === baseTitle(recording?.title);
+    if (!titleOk) continue;
+    titleSeen = true;
+
+    const artist = normalized(track.artist);
+    const similar = Array.isArray(track.artists)
+      ? track.artists.map((entry) => normalized(entry?.title)).filter(Boolean)
+      : [];
+    const artistOk = wanted.size > 0 && (
+      (wanted.has(artist) && wanted.size === 1) ||
+      artist === credit ||
+      (similar.length > 0 && similar.length === wanted.size && similar.every((name) => wanted.has(name)))
+    );
+    if (!artistOk) continue;
+    artistSeen = true;
+
+    if (versionTags(track.title, track.album).join() !== editions) {
+      editionSeen = true;
+      continue;
+    }
+    const delta = recording?.durationMs && Number(track.duration) > 0
+      ? Math.abs(Number(recording.durationMs) / 1000 - Number(track.duration))
+      : null;
+    if (delta !== null && delta > 7) {
+      durationSeen = true;
+      continue;
+    }
+    validSeen = true;
+  }
+
+  if (!titleSeen) return 'title-mismatch';
+  if (!artistSeen) return 'artist-mismatch';
+  // A matcher review is only truly "ambiguous" when a candidate would otherwise
+  // be valid; a lone edition/duration outlier gets the more precise reason.
+  if (review && validSeen) return 'ambiguous';
+  if (editionSeen) return 'edition-mismatch';
+  if (durationSeen) return 'duration-mismatch';
+  return 'ambiguous';
+}
+
 function inferSource(track) {
   const id = track?.id;
   if (typeof id === 'string') {
@@ -210,6 +410,7 @@ function createLimiter(concurrency) {
 
 function createPlaylistProvider({
   searchZvuk = null,
+  tracksZvuk = null,
   graph = null,
   connected = false,
   catalogScope = null,
@@ -220,6 +421,46 @@ function createPlaylistProvider({
   const matcher = typeof matchRecording === 'function' ? matchRecording : defaultMatchRecording;
   const isConnected = typeof connected === 'function' ? connected : () => connected === true;
   const schedule = createLimiter(concurrency);
+  const rejections = new Map();
+  const trackCache = new Map();
+
+  function rememberTrack(track) {
+    if (!track || typeof track.id !== 'string' || !track.id) return;
+    trackCache.delete(track.id);
+    trackCache.set(track.id, track);
+    while (trackCache.size > TRACK_CACHE_LIMIT) {
+      const oldest = trackCache.keys().next().value;
+      if (oldest === undefined) break;
+      trackCache.delete(oldest);
+    }
+  }
+
+  function cachedTrack(id) {
+    const track = trackCache.get(id);
+    if (!track) return null;
+    // LRU touch: repeated reuse keeps frequently used ids near the end.
+    trackCache.delete(id);
+    trackCache.set(id, track);
+    // Hand out a copy so a caller can never mutate the cached display object.
+    return {
+      ...track,
+      artists: Array.isArray(track.artists) ? track.artists.map((artist) => ({ ...artist })) : [],
+    };
+  }
+
+  function rememberRejection(recordingMbid, reason) {
+    if (!recordingMbid || !REJECTION_SET.has(reason)) return;
+    if (rejections.size >= MAX_REJECTIONS) {
+      const oldest = rejections.keys().next().value;
+      if (oldest !== undefined) rejections.delete(oldest);
+    }
+    rejections.set(recordingMbid, reason);
+  }
+
+  function lastRejection(recordingMbid) {
+    const key = typeof recordingMbid === 'string' ? mbid(recordingMbid) : null;
+    return key ? rejections.get(key) || null : null;
+  }
 
   function scopeOf() {
     if (typeof catalogScope !== 'function') return 'anonymous';
@@ -247,39 +488,167 @@ function createPlaylistProvider({
     catch { /* the persistent cache is optional */ }
   }
 
-  async function searchMatch(recording, signal) {
-    throwIfAborted(signal);
-    if (typeof searchZvuk !== 'function' || !recording || typeof recording !== 'object') return null;
-    const query = ((text(recording.title).slice(0, 105)) + ' ' +
-      (text(recording.artistCredit).slice(0, 90))).trim();
-    if (!query) return null;
+  function isPlayableMatch(match) {
+    return Boolean(match && match.status === 'matched' && match.choice &&
+      match.choice.track && typeof match.choice.track === 'object' &&
+      PLAYABLE_CONFIDENCE.has(match.choice.confidence));
+  }
 
-    const scope = scopeOf();
-    let results = cachedSearch(scope, query);
-    if (!results) {
-      try {
-        results = await schedule(async () => {
-          throwIfAborted(signal);
-          const value = await searchZvuk(query, signal);
-          throwIfAborted(signal);
-          return Array.isArray(value) ? value : [];
-        }, signal);
-      } catch (error) {
-        // A failed catalog is "unavailable", not a playable item. Cancellation
-        // still rejects so the scheduler can stop promptly.
-        if (signal?.aborted) throwIfAborted(signal);
-        return null;
-      }
-      if (!signal?.aborted) storeSearch(scope, query, results);
-    }
-    throwIfAborted(signal);
+  function matchSafely(recording, results) {
     try {
-      const match = matcher(recording, results);
-      return match && typeof match === 'object' ? match : null;
+      const value = matcher(recording, results);
+      return value && typeof value === 'object' ? value : null;
     } catch {
       return null;
     }
   }
+
+  // Bounded fallback: exact, normalized and album-qualified variants. Stops at
+  // the first matcher-confirmed playable result, so a strong exact query still
+  // costs exactly one request. Review/ambiguous options are never picked.
+  async function searchWithVariants(recording, signal) {
+    throwIfAborted(signal);
+    if (typeof searchZvuk !== 'function' || !recording || typeof recording !== 'object') {
+      return { match: null, rejection: null };
+    }
+    const title = text(recording.title);
+    const artist = artistCreditOf(recording);
+    if (!title || !artist) return { match: null, rejection: 'insufficient-metadata' };
+
+    const cleaned = cleanedRecording(recording);
+    const changed = cleaned.title !== title || cleaned.artistCredit !== artist;
+    const queries = buildQueries(recording, cleaned);
+    if (!queries.length) return { match: null, rejection: 'insufficient-metadata' };
+
+    const scope = scopeOf();
+    const collected = [];
+    let review = false;
+    let network = false;
+
+    for (const query of queries) {
+      throwIfAborted(signal);
+      let results = cachedSearch(scope, query);
+      if (!results) {
+        try {
+          results = await schedule(async () => {
+            throwIfAborted(signal);
+            const value = await searchZvuk(query, signal);
+            throwIfAborted(signal);
+            return Array.isArray(value) ? value : [];
+          }, signal);
+        } catch (error) {
+          // Cancellation propagates; a catalog failure is a classified network
+          // rejection and must not look like "not in catalog".
+          if (signal?.aborted) throwIfAborted(signal);
+          network = true;
+          break;
+        }
+        if (!signal?.aborted) storeSearch(scope, query, results);
+      }
+      throwIfAborted(signal);
+      if (!Array.isArray(results) || !results.length) continue;
+
+      collected.push(...results);
+      let match = matchSafely(recording, results);
+      if (isPlayableMatch(match)) return { match, rejection: null };
+      if (match?.status === 'review') review = true;
+
+      // A feat./prod. decoration must not block an otherwise exact title. The
+      // shared matcher still decides; only the matching input is cleaned.
+      if (changed) {
+        match = matchSafely(cleaned, results);
+        if (isPlayableMatch(match)) return { match, rejection: null };
+        if (match?.status === 'review') review = true;
+      }
+    }
+
+    return {
+      match: null,
+      rejection: classifyRejection(cleaned, collected, { review, network }),
+    };
+  }
+
+  async function resolveRecordingId(recordingMbid) {
+    if (!graph || typeof graph.findRecordingByMbid !== 'function') return null;
+    try {
+      return recordingId(await graph.findRecordingByMbid(recordingMbid));
+    } catch {
+      return null;
+    }
+  }
+
+  function storedMappings(value) {
+    const list = Array.isArray(value) ? value : [];
+    const mappings = [];
+    const seen = new Set();
+    for (const entry of list) {
+      if (!entry || typeof entry !== 'object') continue;
+      const providerId = trackId(entry.providerId ?? entry.provider_id, 'zvuk');
+      const confidence = mappingConfidence(entry);
+      if (!providerId || !confidence || seen.has(providerId)) continue;
+      seen.add(providerId);
+      mappings.push({ providerId, parentId: mappingParent(entry), confidence });
+    }
+    return mappings;
+  }
+
+  // Reuse a stored mapping before any search. Only playable confidences are
+  // considered; ids the catalog cannot resolve are skipped and the caller falls
+  // through to the report choice/search. Metadata comes solely from the fetched
+  // catalog track, never from the MusicBrainz recording. Resolved display data is
+  // cached by Zvuk id so repeat generations (and all four playlists) do not
+  // refetch the same track.
+  async function reuseMapping(recordingMbid, signal) {
+    if (!graph || typeof graph.findProviderMappings !== 'function') return null;
+    let stored;
+    try { stored = await graph.findProviderMappings(recordingMbid, 'zvuk'); }
+    catch { return null; }
+    throwIfAborted(signal);
+    const mappings = storedMappings(stored).slice(0, 100);
+    if (!mappings.length) return null;
+
+    const missing = [];
+    for (const mapping of mappings) {
+      if (!trackCache.has(mapping.providerId) && !missing.includes(mapping.providerId)) {
+        missing.push(mapping.providerId);
+      }
+    }
+    if (missing.length && typeof tracksZvuk === 'function') {
+      try {
+        const rows = await schedule(async () => {
+          throwIfAborted(signal);
+          const value = await tracksZvuk(missing);
+          throwIfAborted(signal);
+          return Array.isArray(value) ? value : [];
+        }, signal);
+        for (const row of rows) {
+          // Sanitize before storing: the cache holds display fields only.
+          const track = sanitizeTrack(row, 'zvuk');
+          if (track) rememberTrack(track);
+        }
+      } catch (error) {
+        if (signal?.aborted) throwIfAborted(signal);
+        // Soft failure: an already cached mapping can still be reused.
+      }
+    }
+    throwIfAborted(signal);
+
+    for (const mapping of mappings) {
+      const track = cachedTrack(mapping.providerId);
+      if (!track) continue;
+      const id = await resolveRecordingId(recordingMbid);
+      return makeItem({
+        recordingId: id,
+        provider: 'zvuk',
+        providerTrackId: track.id,
+        providerParentId: mapping.parentId || track.albumId,
+        confidence: mapping.confidence,
+        track,
+      });
+    }
+    return null;
+  }
+
 
   async function readMapping(provider, providerId) {
     if (!graph) return null;
@@ -310,7 +679,8 @@ function createPlaylistProvider({
   }
 
   // Discovery report candidate -> playable item, or null. `playlistId` is part
-  // of the contract but resolution is intentionally playlist-agnostic.
+  // of the contract but resolution is intentionally playlist-agnostic. A null
+  // result records its classified reason for `lastRejection(recordingMbid)`.
   async function resolveDiscovery(candidate, options = {}) {
     const signal = options.signal;
     throwIfAborted(signal);
@@ -319,32 +689,64 @@ function createPlaylistProvider({
     if (!recordingMbid) return null;
 
     let match = candidate.match && typeof candidate.match === 'object' ? candidate.match : null;
-    // Prefer a final report answer (including review/not-found) to avoid a second
-    // Zvuk request. Only an unanswered catalog is retried when connected.
+
+    // Discovery's review/not-found answer is final for catalog search. A review
+    // may still reuse a previously confirmed Zvuk mapping (read-only, playable
+    // confidence only); not-found never does. Neither triggers a Zvuk search.
+    if (match && FINAL_MATCH.has(match.status) && match.status !== 'matched') {
+      if (match.status === 'review') {
+        const reused = await reuseMapping(recordingMbid, signal);
+        throwIfAborted(signal);
+        if (reused) {
+          rejections.delete(recordingMbid);
+          return reused;
+        }
+        rememberRejection(recordingMbid, 'ambiguous');
+        return null;
+      }
+      rememberRejection(recordingMbid, 'not-found');
+      return null;
+    }
+
+    // 1. Reuse a stored Zvuk mapping before searching (repeat generations).
+    // This is a read-only lookup: a manual/confirmed mapping is never rewritten.
+    const reused = await reuseMapping(recordingMbid, signal);
+    throwIfAborted(signal);
+    if (reused) {
+      rejections.delete(recordingMbid);
+      return reused;
+    }
+
+    // 2. Unresolved catalog answers get a bounded variant search.
     if (!match || !FINAL_MATCH.has(match.status)) {
       if (!isConnected() || !candidate.recording) return null;
-      match = await searchMatch(candidate.recording, signal);
-      if (!match) return null;
+      const outcome = await searchWithVariants(candidate.recording, signal);
+      throwIfAborted(signal);
+      if (!outcome.match) {
+        rememberRejection(recordingMbid, outcome.rejection);
+        return null;
+      }
+      match = outcome.match;
     }
+
     if (match.status !== 'matched') return null;
 
     const choice = match.choice;
-    if (!choice || !choice.track || typeof choice.track !== 'object') return null;
-    if (!PLAYABLE_CONFIDENCE.has(choice.confidence)) return null;
+    if (!choice || !choice.track || typeof choice.track !== 'object') {
+      rememberRejection(recordingMbid, 'insufficient-metadata');
+      return null;
+    }
+    if (!PLAYABLE_CONFIDENCE.has(choice.confidence)) {
+      rememberRejection(recordingMbid, 'ambiguous');
+      return null;
+    }
     const track = sanitizeTrack(choice.track, 'zvuk');
-    if (!track) return null;
+    if (!track) {
+      rememberRejection(recordingMbid, 'insufficient-metadata');
+      return null;
+    }
 
-    let id = null;
-    const lookupRecording = async () => {
-      if (!graph || typeof graph.findRecordingByMbid !== 'function') return null;
-      try {
-        const value = await graph.findRecordingByMbid(recordingMbid);
-        return recordingId(value);
-      } catch {
-        return null;
-      }
-    };
-    id = await lookupRecording();
+    let id = await resolveRecordingId(recordingMbid);
     if (graph && typeof graph.recordAutomaticMapping === 'function') {
       // No force flag: the graph must keep a manual/stronger mapping intact.
       try { await graph.recordAutomaticMapping(recordingMbid, track, choice.confidence); }
@@ -353,8 +755,9 @@ function createPlaylistProvider({
     // The recording is created by recordAutomaticMapping on first sight, so
     // resolve the internal id again after the write. Without this every
     // production Zvuk item would carry recording_id = NULL.
-    if (id === null) id = await lookupRecording();
+    if (id === null) id = await resolveRecordingId(recordingMbid);
 
+    rejections.delete(recordingMbid);
     return makeItem({
       recordingId: id,
       provider: 'zvuk',
@@ -434,7 +837,7 @@ function createPlaylistProvider({
     });
   }
 
-  return { resolveDiscovery, resolveLocal, resolveCurrentTrack };
+  return { resolveDiscovery, resolveLocal, resolveCurrentTrack, lastRejection };
 }
 
-module.exports = { createPlaylistProvider, sanitizeTrack };
+module.exports = { createPlaylistProvider, sanitizeTrack, REJECTION_REASONS };

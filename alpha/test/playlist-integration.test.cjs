@@ -11,6 +11,7 @@ const { createPlaylistEngine } = require('../src/playlists/engine.cjs');
 const { createPlaylistScheduler } = require('../src/playlists/scheduler.cjs');
 
 const NOW = Date.parse('2026-11-28T12:00:00.000Z');
+const PREFERENCES = Object.freeze({ mixNovelty: 50, minItems: 1 });
 const DAY = 24 * 60 * 60 * 1000;
 const artists = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
 
@@ -106,7 +107,7 @@ test('four system playlists generate immutable versions and explain sources', as
   const before = f.store.list().map((playlist) => playlist.systemKey).sort();
   assert.deepEqual(before, ['around_favorite', 'mix_day', 'new_horizons', 'weekly_discoveries']);
   for (const key of before) {
-    const result = await f.engine.generate(key, { reason: 'initial' });
+    const result = await f.engine.generate(key, { reason: 'initial', preferences: PREFERENCES });
     assert.equal(result.result, 'updated', key + ': ' + JSON.stringify(result));
     assert.ok(result.matched > 0);
   }
@@ -123,7 +124,7 @@ test('four system playlists generate immutable versions and explain sources', as
   }
   const mix = listed.find((playlist) => playlist.systemKey === 'mix_day');
   const firstVersion = f.store.get(mix.id).version.version;
-  const second = await f.engine.generate(mix.id, { reason: 'manual' });
+  const second = await f.engine.generate(mix.id, { reason: 'manual', preferences: PREFERENCES });
   assert.equal(second.result, 'updated');
   const after = f.store.get(mix.id);
   assert.equal(after.version.version, firstVersion + 1);
@@ -136,13 +137,13 @@ test('pins, exclusions and weekly history survive regeneration', async (t) => {
   const f = fixture();
   t.after(f.cleanup);
   const mix = f.store.list().find((playlist) => playlist.systemKey === 'mix_day');
-  await f.engine.generate(mix.id, { reason: 'initial' });
+  await f.engine.generate(mix.id, { reason: 'initial', preferences: PREFERENCES });
   const first = f.store.get(mix.id);
   const pinned = first.items[0].recordingId;
   const excluded = first.items[1].recordingId;
   f.store.setOverride(mix.id, pinned, 'pinned', 1);
   f.store.setOverride(mix.id, excluded, 'excluded');
-  const result = await f.engine.generate(mix.id, { reason: 'manual' });
+  const result = await f.engine.generate(mix.id, { reason: 'manual', preferences: PREFERENCES });
   assert.equal(result.result, 'updated');
   const next = f.store.get(mix.id);
   assert.ok(next.items.some((item) => item.recordingId === pinned));
@@ -157,7 +158,7 @@ test('scheduler generates due playlists serially and respects auto toggle', asyn
   let clock = NOW;
   const scheduler = createPlaylistScheduler({
     store: f.store,
-    engine: { generate: (id, options) => f.engine.generate(id, options) },
+    engine: { generate: (id, options) => f.engine.generate(id, { ...options, preferences: PREFERENCES }) },
     now: () => clock,
     startupDelayMs: 0,
     checkIntervalMs: 60_000,
@@ -177,7 +178,7 @@ test('scheduler generates due playlists serially and respects auto toggle', asyn
   f.store.setAuto(true);
   clock += 8 * DAY;
   f.store.setOverride(f.store.list()[0].id, 1, 'pinned', 1);
-  await f.engine.generate('weekly_discoveries', { reason: 'weekly' });
+  await f.engine.generate('weekly_discoveries', { reason: 'weekly', preferences: PREFERENCES });
   const weekly = f.store.list().find((playlist) => playlist.systemKey === 'weekly_discoveries');
   const history = f.store.historyRecordingIds(weekly.id);
   assert.ok(history.size > 0);
@@ -187,7 +188,7 @@ test('failed provider/network keeps the previous version and never creates an em
   const f = fixture();
   t.after(f.cleanup);
   const mix = f.store.list().find((playlist) => playlist.systemKey === 'mix_day');
-  await f.engine.generate(mix.id, { reason: 'initial' });
+  await f.engine.generate(mix.id, { reason: 'initial', preferences: PREFERENCES });
   const old = f.store.get(mix.id);
   const broken = createPlaylistEngine({
     store: f.store,
@@ -199,7 +200,7 @@ test('failed provider/network keeps the previous version and never creates an em
     localLibrary: { list: () => [] },
     now: () => NOW,
   });
-  const result = await broken.generate(mix.id, { reason: 'manual' });
+  const result = await broken.generate(mix.id, { reason: 'manual', preferences: PREFERENCES });
   assert.equal(result.result, 'failed');
   const after = f.store.get(mix.id);
   assert.equal(after.version.version, old.version.version);

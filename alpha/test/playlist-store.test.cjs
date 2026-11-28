@@ -477,7 +477,7 @@ test('track_json and reasons are sanitised; no URLs, paths or tokens reach SQLit
       album: 'Album',
       albumId: 'album-1',
       duration: 123,
-      artists: ['A', 'A', 'B'],
+      artists: [{ id: '7', title: 'A' }, { id: '', title: 'A' }, { title: 'B' }],
       cover: 'https://img.example/cover.jpg',
       source: 'zvuk',
       url: 'https://stream.example/secret.mp3',
@@ -497,7 +497,7 @@ test('track_json and reasons are sanitised; no URLs, paths or tokens reach SQLit
     album: 'Album',
     albumId: 'album-1',
     duration: 123,
-    artists: ['A', 'B'],
+    artists: [{ id: '7', title: 'A' }, { id: '', title: 'B' }],
     cover: 'https://img.example/cover.jpg',
     source: 'zvuk',
   });

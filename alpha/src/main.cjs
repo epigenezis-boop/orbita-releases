@@ -189,10 +189,12 @@ function registerDiscovery() {
     tasteData: () => musicGraph.tasteData(),
     findProviderMapping: (provider, providerId) => musicGraph.findProviderMapping(provider, providerId),
     findRecordingByMbid: (recordingMbid) => musicGraph.findRecordingByMbid(recordingMbid),
+    findProviderMappings: (recordingMbid, provider) => musicGraph.findProviderMappings(recordingMbid, provider),
     recordAutomaticMapping: (recordingMbid, track, confidence) => musicGraph.recordAutomaticMapping(recordingMbid, track, confidence),
    };
    const playlistProvider = createPlaylistProvider({
     searchZvuk: async (query, signal) => (await api.search(query, null, signal)).tracks,
+    tracksZvuk: async (ids) => api.tracks(ids),
     graph: playlistGraph,
     connected: () => Boolean(accountSession?.profile && api.token),
     catalogScope,
@@ -228,6 +230,9 @@ function registerDiscovery() {
     engine: playlistEngine,
     provider: playlistProvider,
     scheduler: playlistScheduler,
+    onProgress: (payload) => {
+     if (win && !win.isDestroyed()) win.webContents.send('playlist-progress', payload);
+    },
     log: (stage, detail) => diagnostics.add('playlists', { stage, ...detail }),
    });
    playlistService.start();
@@ -255,14 +260,67 @@ function registerDiscovery() {
   if (!playlistService) throw new Error('playlists-unavailable');
   return playlistService[name](...args);
  };
+ // Older Alpha.4 snapshots stored artist names as strings and lost Zvuk artist
+ // ids. Enrich a read response from the catalog without rewriting the immutable
+ // version or deleting history. Failures simply leave the stored data intact.
+ const playlistArtistCache = new Map();
+ const playlistArtistsNeedEnrichment = (item) => {
+  const track = item?.track;
+  if (!track || item.provider !== 'zvuk' || !/^\d{1,24}$/.test(String(track.id || ''))) return false;
+  const artists = Array.isArray(track.artists) ? track.artists : [];
+  return !artists.length || artists.some((artist) =>
+   typeof artist === 'string' || !artist || !artist.id || !artist.title);
+ };
+ async function enrichPlaylistArtists(value) {
+  if (!value || !Array.isArray(value.items) || !api?.token || !accountSession?.profile) return value;
+  const missing = [];
+  for (const item of value.items) {
+   if (!playlistArtistsNeedEnrichment(item)) continue;
+   const cached = playlistArtistCache.get(String(item.track.id));
+   if (cached) { item.track.artists = cached.map((artist) => ({ ...artist })); continue; }
+   missing.push(item);
+   if (missing.length >= 100) break;
+  }
+  const ids = [...new Set(missing.map((item) => String(item.track.id)))].slice(0, 100);
+  if (!ids.length) return value;
+  try {
+   const rows = await Promise.race([
+    api.tracks(ids),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('playlist-enrich-timeout')), 2500)),
+   ]);
+   const byId = new Map((Array.isArray(rows) ? rows : []).map((row) => [String(row.id), row]));
+   for (const item of missing) {
+    const row = byId.get(String(item.track.id));
+    const artists = Array.isArray(row?.artists)
+     ? row.artists.filter((artist) => artist && artist.title).map((artist) => ({
+      id: artist.id === undefined || artist.id === null ? '' : String(artist.id),
+      title: String(artist.title),
+     })) : [];
+    if (!artists.length) continue;
+    item.track.artists = artists;
+    if (!item.track.artist) item.track.artist = artists.map((artist) => artist.title).join(', ');
+    if (!item.track.album && row.album) item.track.album = String(row.album);
+    if (!item.track.albumId && row.albumId) item.track.albumId = String(row.albumId);
+    if (!item.track.cover && row.cover) item.track.cover = row.cover;
+    playlistArtistCache.set(String(item.track.id), artists);
+   }
+  } catch { /* catalog enrichment is optional */ }
+  return value;
+ }
  handle('playlists-list', () => playlistService ? playlistService.list()
-  : { available: false, auto: false, playlists: [], error: 'playlists-unavailable' }, 'main');
- handle('playlist-get', id => playlistCall('get', id), 'main');
- handle('playlist-version', (id, version) => playlistCall('version', id, version), 'main');
+  : { available: false, auto: false, preferences: { mixNovelty: 50, minItems: 10 }, playlists: [], error: 'playlists-unavailable' }, 'main');
+ handle('playlist-get', async id => enrichPlaylistArtists(await playlistCall('get', id)), 'main');
+ handle('playlist-version', async (id, version) => enrichPlaylistArtists(await playlistCall('version', id, version)), 'main');
  handle('playlist-create', value => playlistCall('create', value), 'main');
  handle('playlist-rename', (id, value) => playlistCall('rename', id, value), 'main');
  handle('playlist-delete', id => playlistCall('remove', id), 'main');
  handle('playlist-update', id => playlistCall('update', id, { reason: 'manual' }), 'main');
+ handle('playlist-cancel', id => playlistService ? playlistService.cancel(id) : false, 'main');
+ handle('playlist-novelty-get', () => playlistService ? playlistService.preferences() : { mixNovelty: 50, minItems: 10 }, 'main');
+ handle('playlist-novelty-set', value => playlistCall('setNovelty', value), 'main');
+ handle('playlist-min-set', value => playlistCall('setMinItems', value), 'settings');
+ handle('playlists-diagnostics', () => playlistService ? playlistService.diagnostics()
+  : { available: false, auto: false, playlists: [], error: 'playlists-unavailable' }, 'settings');
  handle('playlist-auto-get', () => playlistService ? playlistService.autoGet()
   : { auto: false, error: 'playlists-unavailable' }, 'main');
  handle('playlist-auto-set', enabled => playlistCall('autoSet', enabled), 'main');

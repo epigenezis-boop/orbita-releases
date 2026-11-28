@@ -22,6 +22,46 @@ const RULE_KEYS = Object.freeze([
   'weekly_discoveries',
 ]);
 
+// Goals, not licences to add random music. The adaptive pool stops as soon as
+// the selected pool can fill the target; a thin catalog stays honestly smaller.
+const TARGETS = Object.freeze({
+  mix_day: 50,
+  around_favorite: 30,
+  new_horizons: 30,
+  weekly_discoveries: 30,
+});
+
+// Discovery only accepts 10/20/30 candidates per request. One call therefore
+// cannot fill mix_day, so the engine may call again with different seeds/modes.
+// The budget is hard: at most `maxCalls` requests and `maxCandidates` unique
+// candidates for one bounded generation run.
+const POOL = Object.freeze({
+  maxCalls: 4,
+  candidateCount: RECOMMEND_COUNT,
+  maxCandidates: RECOMMEND_COUNT * 4,
+  seedsPerCall: 4,
+  modes: Object.freeze(['easy', 'medium', 'hard']),
+  // Real catalogs reject a large share of Discovery candidates. Collect enough
+  // candidates for roughly four times the target (hard-capped by maxCandidates)
+  // so shortfall rounds have material, and let resolution retry unused views in
+  // a hard-bounded number of rounds.
+  collectMultiplier: 4,
+  maxSelectionRounds: 4,
+});
+
+// Exactly one novelty code is appended to every mix_day item. `mixLocalShare`
+// is the maximum share of the mix reserved for the local library as a real
+// familiar source; it is only taken from the familiar part of the novelty mix.
+const NOVELTY = Object.freeze({
+  codes: Object.freeze([
+    'novelty-familiar',
+    'novelty-known-artist',
+    'novelty-new-artist',
+    'novelty-unknown',
+  ]),
+  mixLocalShare: 0.3,
+});
+
 // Per-type rules. Seeds and candidate filters are implemented in engine.cjs;
 // these values only describe counts and refresh behaviour.
 const RULES = Object.freeze({
@@ -35,6 +75,7 @@ const RULES = Object.freeze({
     maxPerArtist: 2,
     minArtists: 3,
     relaxBelow: 0,
+    target: TARGETS.mix_day,
     recommendCount: RECOMMEND_COUNT,
   }),
   around_favorite: Object.freeze({
@@ -47,6 +88,7 @@ const RULES = Object.freeze({
     maxPerArtist: 2,
     minArtists: 3,
     relaxBelow: 0,
+    target: TARGETS.around_favorite,
     recommendCount: RECOMMEND_COUNT,
   }),
   new_horizons: Object.freeze({
@@ -59,6 +101,7 @@ const RULES = Object.freeze({
     maxPerArtist: 2,
     minArtists: 3,
     relaxBelow: 10,
+    target: TARGETS.new_horizons,
     recommendCount: RECOMMEND_COUNT,
   }),
   weekly_discoveries: Object.freeze({
@@ -71,6 +114,7 @@ const RULES = Object.freeze({
     maxPerArtist: 2,
     minArtists: 3,
     relaxBelow: 10,
+    target: TARGETS.weekly_discoveries,
     recommendCount: RECOMMEND_COUNT,
   }),
 });
@@ -99,11 +143,16 @@ const SYSTEM_PLAYLISTS = Object.freeze(RULE_KEYS.map((key) => {
 const DEFAULTS = {
   tasteVersion: TASTE_VERSION,
   candidateCount: RECOMMEND_COUNT,
+  targets: TARGETS,
+  pool: POOL,
+  novelty: NOVELTY,
   seeds: {
     max: 4,
     min: 1,
   },
   limits: {
+    // Per Discovery response. The adaptive pool may collect several responses,
+    // bounded separately by pool.maxCandidates.
     maxCandidates: RECOMMEND_COUNT,
     maxLocalTracks: RECOMMEND_COUNT,
     maxErrors: 20,
@@ -133,6 +182,9 @@ function mergeConfig(input) {
     ...source,
     seeds: { ...DEFAULTS.seeds, ...(source.seeds || {}) },
     limits: { ...DEFAULTS.limits, ...(source.limits || {}) },
+    targets: { ...DEFAULTS.targets, ...(source.targets || {}) },
+    pool: { ...DEFAULTS.pool, ...(source.pool || {}) },
+    novelty: { ...DEFAULTS.novelty, ...(source.novelty || {}) },
     rules,
   };
 }
@@ -142,6 +194,9 @@ const CONFIG = deepFreeze(mergeConfig(DEFAULTS));
 module.exports = {
   TASTE_VERSION,
   RECOMMEND_COUNT,
+  TARGETS,
+  POOL,
+  NOVELTY,
   RULE_KEYS,
   RULES,
   SYSTEM_PLAYLISTS,

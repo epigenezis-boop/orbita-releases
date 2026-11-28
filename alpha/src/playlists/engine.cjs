@@ -13,6 +13,8 @@
 
 const {
   CONFIG: DEFAULT_CONFIG,
+  NOVELTY: DEFAULT_NOVELTY,
+  RULE_KEYS,
   SYSTEM_PLAYLISTS,
   TASTE_VERSION,
   mergeConfig,
@@ -26,6 +28,13 @@ const SOURCE = Object.freeze({
 
 const ALLOWED_SOURCES = new Set(Object.values(SOURCE));
 
+const NOVELTY_CODES = new Set([
+  'novelty-familiar',
+  'novelty-known-artist',
+  'novelty-new-artist',
+  'novelty-unknown',
+]);
+
 const ALLOWED_REASON_CODES = new Set([
   'taste-artist',
   'taste-genre',
@@ -35,9 +44,23 @@ const ALLOWED_REASON_CODES = new Set([
   'weekly-discovery',
   'local-library',
   'pinned',
+  ...NOVELTY_CODES,
 ]);
 
 const NON_PLAYABLE = new Set(['unavailable', 'review', 'blocked', 'pending', 'not-found']);
+
+// Bounded diagnostic vocabulary returned by provider.lastRejection(). Unknown
+// values are ignored so a provider cannot leak arbitrary text into run rows.
+const REJECTION_CODES = new Set([
+  'not-found',
+  'ambiguous',
+  'title-mismatch',
+  'artist-mismatch',
+  'duration-mismatch',
+  'edition-mismatch',
+  'insufficient-metadata',
+  'network',
+]);
 
 const PLAYBACK_EVENTS = new Set(['play', 'complete', 'replay', 'skip']);
 const LIKE_EVENTS = new Set(['like', 'favorite_add']);
@@ -97,6 +120,39 @@ function finite(value) {
     return Number.isFinite(numeric) ? numeric : null;
   }
   return null;
+}
+
+function clampInteger(value, min, max, fallback) {
+  const numeric = finite(value);
+  if (numeric === null) return fallback;
+  return Math.max(min, Math.min(max, Math.round(numeric)));
+}
+
+// Preferences are owned by the store/service. The engine only clamps the values
+// it receives so a bad caller cannot request an absurd target share or minimum.
+function normalizePreferences(value) {
+  const source = value && typeof value === 'object' ? value : {};
+  return {
+    mixNovelty: clampInteger(source.mixNovelty, 0, 100, 50),
+    minItems: clampInteger(source.minItems, 1, 200, 10),
+  };
+}
+
+function targetOf(ruleKey, config) {
+  const configured = config?.targets?.[ruleKey];
+  if (Number.isFinite(configured) && configured > 0) return Math.round(configured);
+  const ruleTarget = config?.rules?.[ruleKey]?.target;
+  if (Number.isFinite(ruleTarget) && ruleTarget > 0) return Math.round(ruleTarget);
+  return Math.max(1, Number(config?.limits?.maxCandidates) || 30);
+}
+
+function emitProgress(onProgress, payload) {
+  if (typeof onProgress !== 'function' || !payload || typeof payload !== 'object') return;
+  try {
+    onProgress(payload);
+  } catch {
+    // Progress is cosmetic; a broken listener must never abort generation.
+  }
 }
 
 function nowMsOf(now) {
@@ -628,26 +684,97 @@ function createCandidateView(candidate, index, model, graph) {
     liked,
     dislikedRecording,
     frequent,
+    familiarRecording: liked || played || frequent,
+    identitySufficient: artistRefs.length > 0 &&
+      (recordingKeys.size > 0 || internalRecordingId !== null),
     confirmedLink,
     listenCount,
     source: ALLOWED_SOURCES.has(lower(candidate?.source)) ? lower(candidate.source) : SOURCE.LISTENBRAINZ,
     relaxed: false,
+    crossOverlap: false,
+    noveltyCode: null,
   };
 }
 
 function buildCandidateViews(candidates, model, graph) {
+  const max = Math.max(
+    1,
+    Number(model.pool?.maxCandidates) ||
+      Number(DEFAULT_CONFIG.pool?.maxCandidates) ||
+      120,
+  );
   return (Array.isArray(candidates) ? candidates : [])
-    .slice(0, Math.max(1, Number(model.limits?.maxCandidates) || DEFAULT_CONFIG.limits.maxCandidates))
+    .slice(0, max)
     .map((candidate, index) => createCandidateView(candidate, index, model, graph));
+}
+
+// A Discovery candidate can be identified by a recording MBID, an internal
+// recording id, the matched provider track id, or the provider preview. All of
+// them are used so two calls cannot inflate the pool with the same recording.
+function candidateIdentityKeys(candidate) {
+  const keys = new Set();
+  const add = (value) => {
+    const key = normKey(value);
+    if (key) keys.add('rec:' + key);
+  };
+  add(candidate?.id);
+  add(candidate?.recording?.id);
+  add(candidate?.recording?.mbid);
+  add(candidate?.recordingMbid);
+  add(candidate?.recordingId ?? candidate?.recording_id);
+  const track = candidate?.match?.choice?.track;
+  if (track) {
+    add(track.id);
+    const providerId = normKey(track.id);
+    if (providerId) keys.add('prov:zvuk:' + lower(providerId));
+  }
+  const options = Array.isArray(candidate?.match?.options) ? candidate.match.options : [];
+  for (const option of options) {
+    const track = option?.track;
+    if (!track) continue;
+    add(track.id);
+    const providerId = normKey(track.id);
+    if (providerId) keys.add('prov:zvuk:' + lower(providerId));
+  }
+  return keys;
+}
+
+function collectNewCandidates(pool, candidates, seen, max) {
+  const added = [];
+  for (const candidate of Array.isArray(candidates) ? candidates : []) {
+    if (pool.length + added.length >= max) break;
+    const keys = candidateIdentityKeys(candidate);
+    let duplicate = false;
+    for (const key of keys) {
+      if (seen.has(key)) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (duplicate) continue;
+    for (const key of keys) seen.add(key);
+    added.push(candidate);
+  }
+  return added;
+}
+
+function candidateProviderKeys(candidate) {
+  const keys = [];
+  const track = candidate?.match?.choice?.track;
+  if (track) {
+    const id = normKey(track.id);
+    if (id) keys.push('prov:zvuk:' + lower(id));
+  }
+  return keys;
 }
 
 // ---------------------------------------------------------------------------
 // Seeds and Discovery
 // ---------------------------------------------------------------------------
 
-function deriveSeeds(model, ruleKey, config) {
-  const max = Math.max(1, Math.min(4, Number(config.seeds?.max) || 4));
-  const seeds = [];
+function seedPoolOf(model) {
+  const max = Math.max(1, Math.min(4, Number(model.seeds?.max) || 4));
+  const pool = [];
   const seen = new Set();
 
   function add(mbid) {
@@ -655,33 +782,64 @@ function deriveSeeds(model, ruleKey, config) {
     if (!key || seen.has(key)) return;
     if (model.negativeArtistKeys.has(key)) return;
     seen.add(key);
-    seeds.push(String(mbid));
+    pool.push(String(mbid));
   }
 
-  // Preferred artists come first for every rule.
   for (const artist of model.preferredArtists) {
     if (!text(artist?.mbid)) continue;
     if (artistIsNegative(model, artistKeysOf(artist))) continue;
     add(artist.mbid);
-    if (seeds.length >= max) break;
   }
+  for (const artist of model.positivePlayedArtists) {
+    if (!text(artist?.mbid)) continue;
+    if (artistIsNegative(model, artistKeysOf(artist))) continue;
+    add(artist.mbid);
+  }
+  return { pool, max };
+}
 
-  // Around favourite explicitly says "use played artists" when the positive
-  // profile is too thin. The other rules use the same fallback, which also
-  // keeps a new/emerging profile usable.
-  if (seeds.length < max) {
-    for (const artist of model.positivePlayedArtists) {
-      if (ruleKey === 'weekly_discoveries' && seeds.length >= max) break;
-      add(artist.mbid);
-      if (seeds.length >= max) break;
+// Several seed sets make the adaptive pool real: a second request with the same
+// seeds and mode would only consume budget. The first set stays canonical; the
+// later sets rotate through the same positive artists, offset by the playlist
+// role so the four playlists do not all seed from the identical prefix.
+function deriveSeedSets(model, ruleKey, config) {
+  const { pool, max } = seedPoolOf(model);
+  if (!pool.length) return [];
+  const sets = [pool.slice(0, max)];
+  const signatures = new Set([sets[0].join('|')]);
+  const maxCalls = Math.max(1, Number(config.pool?.maxCalls) || 4);
+  const ruleIndex = Math.max(0, RULE_KEYS.indexOf(ruleKey));
+  let offset = ruleIndex + 1;
+
+  for (let call = 1; call < maxCalls && pool.length > 1; call++) {
+    const seeds = [];
+    for (let step = 0; step < pool.length && seeds.length < max; step++) {
+      const candidate = pool[(offset + step) % pool.length];
+      if (!seeds.includes(candidate)) seeds.push(candidate);
     }
+    offset += max;
+    const signature = seeds.join('|');
+    if (!seeds.length || signatures.has(signature)) continue;
+    signatures.add(signature);
+    sets.push(seeds);
   }
+  return sets;
+}
 
-  return seeds.slice(0, max);
+function modesForRule(rule, config) {
+  const available = Array.isArray(config.pool?.modes) && config.pool.modes.length
+    ? config.pool.modes
+    : ['easy', 'medium', 'hard'];
+  const first = text(rule.mode) || available[0];
+  const ordered = [first];
+  for (const mode of available) {
+    if (!ordered.includes(mode)) ordered.push(mode);
+  }
+  return ordered;
 }
 
 function discoveryCount(config) {
-  const requested = Number(config.candidateCount);
+  const requested = Number(config.pool?.candidateCount ?? config.candidateCount);
   if (!Number.isFinite(requested)) return 30;
   // Discovery rejects anything except 10/20/30. 30 is the only value that
   // satisfies the documented 25-30 product range.
@@ -690,18 +848,24 @@ function discoveryCount(config) {
   return 10;
 }
 
-async function requestDiscovery(discovery, seeds, rule, model, config, signal) {
+async function requestDiscovery(discovery, seeds, mode, model, config, signal, cache) {
   const result = { candidates: [], errors: [], seedIds: [] };
   if (!Array.isArray(seeds) || !seeds.length) return result;
+  const count = discoveryCount(config);
+  const countCap = Math.max(1, Number(config.limits?.maxCandidates) || count);
+  const seedSignature = seeds.join('|');
 
-  let identified;
-  try {
-    identified = await discovery.identify(seeds);
-    checkAbort(signal);
-  } catch (error) {
-    if (isAbort(error, signal)) throw error;
-    result.errors.push('discovery-identify:' + errorCode(error));
-    return result;
+  let identified = cache?.identify.get(seedSignature);
+  if (!identified) {
+    try {
+      identified = await discovery.identify(seeds);
+      checkAbort(signal);
+    } catch (error) {
+      if (isAbort(error, signal)) throw error;
+      result.errors.push('discovery-identify:' + errorCode(error));
+      return result;
+    }
+    if (cache?.identify) cache.identify.set(seedSignature, identified);
   }
 
   const entries = Array.isArray(identified) ? identified : [];
@@ -724,8 +888,8 @@ async function requestDiscovery(discovery, seeds, rule, model, config, signal) {
   try {
     report = await discovery.recommend(
       result.seedIds.slice(0, 4),
-      rule.mode,
-      discoveryCount(config),
+      mode,
+      count,
       { taste: model.sufficient === true },
     );
     checkAbort(signal);
@@ -736,8 +900,61 @@ async function requestDiscovery(discovery, seeds, rule, model, config, signal) {
   }
 
   const candidates = Array.isArray(report?.candidates) ? report.candidates : [];
-  result.candidates = candidates.slice(0, Math.max(1, Number(config.limits.maxCandidates) || 30));
+  // Discovery never returns more than `count` candidates. The cap also keeps a
+  // fixture/provider from turning one request into an unbounded pool.
+  result.candidates = candidates.slice(0, Math.min(count, countCap));
   return result;
+}
+
+// One bounded adaptive pool. Requests stop when the selected pool can meet the
+// target (selection is cheap and synchronous), when a request adds nothing new,
+// or when the hard call budget is exhausted. There is no unbounded retry.
+async function collectPool({
+  discovery, seedSets, rule, model, config, signal, state, target,
+  poolGoal = target, estimateSelected, localEstimate = 0,
+}) {
+  const pool = { candidates: [], errors: [], calls: 0, seedIds: [] };
+  const seen = new Set();
+  const attempted = new Set();
+  const maxCalls = Math.max(1, Number(config.pool?.maxCalls) || 4);
+  const maxCandidates = Math.max(1, Number(config.pool?.maxCandidates) || 120);
+  const modes = modesForRule(rule, config);
+  const cache = { identify: new Map() };
+
+  if (!seedSets.length) return pool;
+
+  for (let call = 0; call < maxCalls; call++) {
+    const seeds = seedSets[call % seedSets.length];
+    const mode = modes[call % modes.length];
+    const signature = seeds.join('|') + '|' + mode;
+    if (!seeds.length || attempted.has(signature)) break;
+    attempted.add(signature);
+
+    checkAbort(signal);
+    const response = await requestDiscovery(
+      discovery, seeds, mode, model, config, signal, cache,
+    );
+    pool.calls++;
+    for (const error of response.errors) pushError(state, error);
+    for (const id of response.seedIds) if (!pool.seedIds.includes(id)) pool.seedIds.push(id);
+
+    const added = collectNewCandidates(pool.candidates, response.candidates, seen, maxCandidates);
+    pool.candidates.push(...added);
+
+    emitProgress(state.onProgress, {
+      stage: 'pool',
+      call: pool.calls,
+      candidates: pool.candidates.length,
+      target,
+      matched: added.length,
+    });
+
+    if (added.length === 0) break;
+    const selected = estimateSelected(pool.candidates);
+    if (selected + localEstimate >= poolGoal) break;
+  }
+
+  return pool;
 }
 
 // ---------------------------------------------------------------------------
@@ -749,6 +966,38 @@ function byScore(a, b) {
     (b.listenCount || 0) - (a.listenCount || 0) ||
     a.index - b.index;
 }
+
+// Cross-playlist diversity is a preference, not a hard exclusion: a small
+// overlap is acceptable when the pool is thin. Stable sort keeps the rule's own
+// ordering inside both groups.
+function avoidFirst(views) {
+  return views
+    .map((view, index) => ({ view, index }))
+    .sort((a, b) =>
+      (a.view.crossOverlap ? 1 : 0) - (b.view.crossOverlap ? 1 : 0) ||
+      a.index - b.index)
+    .map((entry) => entry.view);
+}
+
+function noveltyCodeForView(view, isLocal = false) {
+  if (isLocal || view?.familiarRecording) return 'novelty-familiar';
+  if (!view?.identitySufficient) return 'novelty-unknown';
+  if (view?.preferredArtist || view?.familiarArtist) return 'novelty-known-artist';
+  return 'novelty-new-artist';
+}
+
+function noveltyRank(view) {
+  const code = view?.noveltyCode;
+  if (code === 'novelty-new-artist') return 0;
+  if (code === 'novelty-known-artist') return 1;
+  if (code === 'novelty-unknown') return 2;
+  return 3;
+}
+
+function mixUnfamiliarShare(preferences) {
+  return Math.max(0, Math.min(100, Number(preferences?.mixNovelty) || 0)) / 100;
+}
+
 
 function interleave(first, second) {
   const output = [];
@@ -774,11 +1023,15 @@ function uniqueByRecording(views) {
 
 function pickViews(views, rule, limit, options = {}) {
   const picked = [];
-  const artistCounts = new Map();
+  // Shortfall rounds pass the artist counts of already-playable items so the
+  // per-artist cap is enforced across the whole committed version, not per
+  // batch. Recordings are deduped again by the resolver.
+  const artistCounts = new Map(options.artistCounts || []);
   const recordings = new Set();
 
   for (const view of views) {
     if (picked.length >= limit) break;
+    if (view.used) continue;
     if (recordings.has(view.recordingKey)) continue;
     const artistKeys = viewArtistKeys(view);
     const artistKey = artistKeys[0] || view.recordingKey;
@@ -811,17 +1064,191 @@ function relaxedCopy(view, textValue) {
   return { ...view, relaxed: true, relaxedText: textValue };
 }
 
-function selectForRule(ruleKey, views, model, config) {
-  const limit = Math.max(1, Number(config.limits.maxCandidates) || 30);
+// Emit slots in the requested familiar/unfamiliar ratio, then append the
+// remainder so pickViews can refill artist-cap holes. The resulting version is
+// always built from real classifications, never from synthetic filler.
+function ratioOrder(familiar, unfamiliar, unfamiliarCount, total) {
+  const order = [];
+  const unfamiliarSlots = Math.max(0, Math.min(unfamiliarCount, unfamiliar.length, total));
+  let familiarIndex = 0;
+  let unfamiliarIndex = 0;
+  for (let slot = 0; slot < total; slot++) {
+    const takeUnfamiliar = Math.floor(((slot + 1) * unfamiliarSlots) / total) >
+      Math.floor((slot * unfamiliarSlots) / total);
+    if (takeUnfamiliar && unfamiliarIndex < unfamiliar.length) {
+      order.push(unfamiliar[unfamiliarIndex++]);
+    } else if (!takeUnfamiliar && familiarIndex < familiar.length) {
+      order.push(familiar[familiarIndex++]);
+    } else if (unfamiliarIndex < unfamiliar.length) {
+      order.push(unfamiliar[unfamiliarIndex++]);
+    } else if (familiarIndex < familiar.length) {
+      order.push(familiar[familiarIndex++]);
+    } else {
+      break;
+    }
+  }
+  return order;
+}
+
+function emptyNovelty(preferences) {
+  return {
+    familiar: 0, knownArtist: 0, newArtist: 0, unknown: 0, total: 0,
+    unfamiliar: 0, unfamiliarShare: 0, target: preferences?.mixNovelty ?? 50,
+  };
+}
+
+function summarizeNovelty(views, preferences) {
+  const summary = emptyNovelty(preferences);
+  for (const view of views) {
+    const code = view.noveltyCode || noveltyCodeForView(view, view.source === SOURCE.LOCAL);
+    if (code === 'novelty-familiar') summary.familiar += 1;
+    else if (code === 'novelty-known-artist') summary.knownArtist += 1;
+    else if (code === 'novelty-new-artist') summary.newArtist += 1;
+    else summary.unknown += 1;
+    summary.total += 1;
+  }
+  summary.unfamiliar = summary.total - summary.familiar;
+  summary.unfamiliarShare = summary.total
+    ? Math.round((summary.unfamiliar / summary.total) * 100)
+    : 0;
+  return summary;
+}
+
+// The committed version is the source of truth for the reported ratio: pins and
+// overrides can change the mix after selection, and the codes are what the UI
+// actually reads.
+function summarizeItemNovelty(items, preferences) {
+  const summary = emptyNovelty(preferences);
+  for (const item of Array.isArray(items) ? items : []) {
+    const codes = Array.isArray(item?.reason?.codes) ? item.reason.codes : [];
+    if (codes.includes('novelty-familiar')) summary.familiar += 1;
+    else if (codes.includes('novelty-known-artist')) summary.knownArtist += 1;
+    else if (codes.includes('novelty-new-artist')) summary.newArtist += 1;
+    else summary.unknown += 1;
+    summary.total += 1;
+  }
+  summary.unfamiliar = summary.total - summary.familiar;
+  summary.unfamiliarShare = summary.total
+    ? Math.round((summary.unfamiliar / summary.total) * 100)
+    : 0;
+  return summary;
+}
+
+// mix_day is the only rule with a user-visible novelty target. The local
+// library is a genuine familiar source (up to novelty.mixLocalShare of the
+// mix), not an emergency fallback. Selection is two-pass: first learn how many
+// slots the pool can actually fill, then ask for the closest honest ratio.
+function selectMixDay(discoveryViews, localViews, model, config, preferences, options = {}) {
+  const rule = config.rules.mix_day || {};
+  const target = targetOf('mix_day', config);
+  const limit = Math.max(1, Number(options.limit) || target);
+  const views = uniqueByRecording(
+    (Array.isArray(discoveryViews) ? discoveryViews : [])
+      .filter((view) => !view.negative && !view.used),
+  );
+  const localPool = uniqueByRecording(
+    (Array.isArray(localViews) ? localViews : [])
+      .filter((view) => !view.negative && !view.used && view.source === SOURCE.LOCAL),
+  );
+  for (const view of views) view.noveltyCode = noveltyCodeForView(view, false);
+  for (const view of localPool) view.noveltyCode = 'novelty-familiar';
+
+  const familiar = avoidFirst(views
+    .filter((view) => view.noveltyCode === 'novelty-familiar')
+    .sort(byScore));
+  const unfamiliar = avoidFirst(views
+    .filter((view) => view.noveltyCode !== 'novelty-familiar')
+    .sort((a, b) => noveltyRank(a) - noveltyRank(b) || byScore(a, b)));
+  const localChosenPool = avoidFirst(localPool.slice().sort(byScore));
+
+  // How many real slots can each side fill under the artist cap? The target is
+  // a share, not a reason to pad a 0%-novelty mix with new music (or the
+  // reverse). When one side is empty the other is used honestly in full.
+  const familiarCapacity = pickViews(
+    avoidFirst([...localChosenPool, ...familiar]),
+    rule,
+    limit,
+    options,
+  ).length;
+  const unfamiliarCapacity = unfamiliar.length
+    ? pickViews(unfamiliar, rule, limit, options).length
+    : 0;
+
+  const share = mixUnfamiliarShare(preferences);
+  const explicit = options.desired && typeof options.desired === 'object';
+  const desiredUnfamiliar = explicit
+    ? Math.max(0, Math.min(limit, Number(options.desired.unfamiliar) || 0))
+    : Math.round(limit * share);
+  const desiredFamiliar = explicit
+    ? Math.max(0, Math.min(limit, Number(options.desired.familiar) || 0))
+    : limit - desiredUnfamiliar;
+  let total;
+  let familiarTarget;
+  let unfamiliarTarget;
+  if (explicit) {
+    unfamiliarTarget = Math.min(unfamiliarCapacity, desiredUnfamiliar);
+    familiarTarget = Math.min(familiarCapacity, desiredFamiliar);
+    total = familiarTarget + unfamiliarTarget;
+  } else if (unfamiliarCapacity === 0) {
+    // No unfamiliar material at all. For an intermediate/0 target the whole
+    // familiar pool is the honest best mix; at 100 there is no honest new mix.
+    total = share >= 1 ? 0 : familiarCapacity;
+    familiarTarget = total;
+    unfamiliarTarget = 0;
+  } else if (familiarCapacity === 0) {
+    total = share <= 0 ? 0 : unfamiliarCapacity;
+    familiarTarget = 0;
+    unfamiliarTarget = total;
+  } else {
+    unfamiliarTarget = Math.min(unfamiliarCapacity, desiredUnfamiliar);
+    familiarTarget = Math.min(familiarCapacity, desiredFamiliar);
+    total = familiarTarget + unfamiliarTarget;
+  }
+  if (!total) {
+    return { views: [], novelty: emptyNovelty(preferences), target };
+  }
+
+  const localShare = Number(config.novelty?.mixLocalShare);
+  const localSoftLimit = Math.ceil(
+    total * (Number.isFinite(localShare) ? localShare : DEFAULT_NOVELTY.mixLocalShare),
+  );
+  const localLimit = explicit
+    // Shortfall rounds are correcting a familiar deficit; use available local
+    // familiar material up to that deficit instead of the overall soft share.
+    ? Math.min(localChosenPool.length, familiarTarget)
+    : (unfamiliarCapacity === 0
+      ? Math.min(localChosenPool.length, familiarTarget)
+      : Math.max(0, Math.min(localChosenPool.length, localSoftLimit, familiarTarget)));
+  const localChosen = localChosenPool.slice(0, localLimit);
+  const order = ratioOrder(
+    [...localChosen, ...familiar],
+    unfamiliar,
+    unfamiliarTarget,
+    total,
+  );
+  const selected = pickViews(order, rule, limit, options);
+  return {
+    views: selected,
+    novelty: summarizeNovelty(selected, preferences),
+    target,
+  };
+}
+
+function selectForRule(ruleKey, views, model, config, target, options = {}) {
+  const goal = Math.max(1, Number(target) || targetOf(ruleKey, config));
   const rule = config.rules[ruleKey] || DEFAULT_CONFIG.rules[ruleKey] || {};
-  const allowed = uniqueByRecording(views.filter((view) => !view.negative));
+  const allowed = avoidFirst(uniqueByRecording(
+    views.filter((view) => !view.negative && !view.used),
+  ));
+  const pick = (list, limit = goal) => pickViews(list, rule, limit, options);
 
   if (!allowed.length) return [];
 
   if (ruleKey === 'mix_day') {
     // Balanced familiar/new material. "Recent" is represented by an artist the
     // listener has already played or a recording already played; "new" by an
-    // artist with no graph evidence.
+    // artist with no graph evidence. selectMixDay is the normal entry point;
+    // this remains a safe fallback for direct callers.
     const recent = allowed
       .filter((view) => view.familiarArtist || view.played)
       .slice()
@@ -830,57 +1257,59 @@ function selectForRule(ruleKey, views, model, config) {
       .filter((view) => !(view.familiarArtist || view.played))
       .slice()
       .sort(byScore);
-    return pickViews(interleave(recent, fresh), rule, limit);
+    return pick(interleave(recent, fresh));
   }
 
   if (ruleKey === 'around_favorite') {
     // Do not reproduce the explicit favourites or the frequent-recordings
     // report; use their artists only as recommendation seeds.
     const pool = allowed.filter((view) => !view.liked && !view.frequent);
-    return pickViews(pool.slice().sort(byScore), rule, limit);
+    return pick(orderedByScore(pool, byScore));
   }
 
   if (ruleKey === 'new_horizons') {
-    const strict = allowed.filter((view) =>
-      view.unknownArtist && !view.played &&
-      (view.affinity > 0 || view.confirmedLink));
+    const strict = strictViewsFor(ruleKey, allowed, model);
     const relaxed = allowed.filter((view) =>
       !view.played && !strict.includes(view));
+    const allowRelaxed = options.allowRelaxed !== false;
 
-    const orderedStrict = strict.slice().sort(byScore);
-    if (orderedStrict.length >= (Number(rule.relaxBelow) || 0)) {
-      return pickViews(orderedStrict, rule, limit);
+    const orderedStrict = orderedByScore(strict, byScore);
+    if (orderedStrict.length >= (Number(rule.relaxBelow) || 0) || !allowRelaxed) {
+      return pick(orderedStrict);
     }
 
-    // Too few genuinely unfamiliar artists: keep the strict prefix, then fill
-    // with the least familiar artists. The relaxed items carry an explanatory
-    // text and are never allowed to reintroduce played or negative material.
+    // Too few genuinely unfamiliar artists in the whole pool: keep the strict
+    // prefix, then fill with the least familiar artists. The relaxed items
+    // carry an explanatory text and are never allowed to reintroduce played or
+    // negative material.
     relaxed.sort((a, b) => {
       const aPlays = model.artistPlays.get(artistKeyOfView(a)) || 0;
       const bPlays = model.artistPlays.get(artistKeyOfView(b)) || 0;
       return aPlays - bPlays || byScore(a, b);
     });
-    const pool = orderedStrict.concat(relaxed.map((view) => relaxedCopy(view, 'least-familiar')));
-    return pickViews(pool, rule, limit);
+    const pool = orderedStrict.concat(
+      avoidFirst(relaxed).map((view) => relaxedCopy(view, 'least-familiar')),
+    );
+    return pick(pool);
   }
 
   if (ruleKey === 'weekly_discoveries') {
-    const strict = allowed.filter((view) =>
-      !view.played && !view.historyHit && view.unknownArtist);
+    const strict = strictViewsFor(ruleKey, allowed, model);
     const relaxed = allowed.filter((view) =>
       !view.played && !view.historyHit && !strict.includes(view));
+    const allowRelaxed = options.allowRelaxed !== false;
 
-    const orderedStrict = strict.slice().sort(byScore);
-    const pool = orderedStrict.length >= (Number(rule.relaxBelow) || 0)
-      ? orderedStrict
-      : orderedStrict.concat(relaxed
+    const orderedStrict = orderedByScore(strict, byScore);
+    const pool = orderedStrict.length < (Number(rule.relaxBelow) || 0) && allowRelaxed
+      ? orderedStrict.concat(avoidFirst(relaxed)
         .slice()
         .sort((a, b) => {
           const aPlays = model.artistPlays.get(artistKeyOfView(a)) || 0;
           const bPlays = model.artistPlays.get(artistKeyOfView(b)) || 0;
           return aPlays - bPlays || byScore(a, b);
         })
-        .map((view) => relaxedCopy(view, 'less-familiar')));
+        .map((view) => relaxedCopy(view, 'less-familiar')))
+      : orderedStrict;
 
     // Prefer one track per distinctly new genre first, then fill normally.
     const firstByGenre = [];
@@ -895,14 +1324,35 @@ function selectForRule(ruleKey, views, model, config) {
         rest.push(view);
       }
     }
-    return pickViews(firstByGenre.concat(rest), rule, limit);
+    return pick(firstByGenre.concat(rest));
   }
 
   return [];
 }
 
+// Sort by the rule's own score, then prefer non-overlapping recordings.
+function orderedByScore(views, comparator) {
+  return avoidFirst(views.slice().sort(comparator));
+}
+
 function artistKeyOfView(view) {
   return view.primaryArtistKey || view.recordingKey;
+}
+
+// Strict candidate policy for the discovery-oriented rules. Shortfall rounds
+// must not silently reintroduce familiar/played/history material merely to hit
+// a count once the strict part of the pool was already sufficient.
+function strictViewsFor(ruleKey, views, model) {
+  if (ruleKey === 'new_horizons') {
+    return views.filter((view) =>
+      view.unknownArtist && !view.played &&
+      (view.affinity > 0 || view.confirmedLink));
+  }
+  if (ruleKey === 'weekly_discoveries') {
+    return views.filter((view) =>
+      !view.played && !view.historyHit && view.unknownArtist);
+  }
+  return views;
 }
 
 // ---------------------------------------------------------------------------
@@ -1012,6 +1462,17 @@ function mergeReason(codes, textValue, previous) {
   return reason;
 }
 
+// Exactly one novelty code per mix_day item. Any older novelty code is removed
+// first so a re-classified item never carries two contradictory labels.
+function applyNoveltyReason(reason, code) {
+  if (!NOVELTY_CODES.has(code)) return reason;
+  const cleaned = {
+    codes: normalizeReason(reason).filter((entry) => !NOVELTY_CODES.has(entry)),
+    text: text(reason?.text),
+  };
+  return mergeReason([code], cleaned.text, cleaned);
+}
+
 function buildReason(view, ruleKey, model) {
   const codes = [];
   if (view?.source === SOURCE.LOCAL) {
@@ -1083,24 +1544,62 @@ function dedupeItems(items) {
   return output;
 }
 
+async function lastRejectionFor(provider, view, signal) {
+  if (!provider || typeof provider.lastRejection !== 'function') return null;
+  const recordingMbid = text(view?.candidate?.id);
+  if (!recordingMbid) return null;
+  try {
+    const value = await provider.lastRejection(recordingMbid);
+    checkAbort(signal);
+    const reason = lower(value);
+    return REJECTION_CODES.has(reason) ? reason : null;
+  } catch {
+    return null;
+  }
+}
+
+// One aggregate per reason, e.g. rejected:not-found:12. Never one error per
+// candidate: the run row must stay compact and readable in settings.
+function rejectionErrors(counts) {
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([reason, count]) => `rejected:${reason}:${count}`);
+}
+
 async function resolveDiscoveryViews(views, context) {
   const { provider, model, ruleKey, playlistId, signal } = context;
   const history = context.history || new Set();
+  const accumulator = context.accumulator || null;
   const items = [];
-  const recordings = new Set();
-  const providers = new Set();
-  const artistCounts = new Map();
+  // Shortfall rounds share these sets/maps so a recording, provider track or
+  // artist cap cannot be exceeded across separately resolved batches.
+  const recordings = accumulator?.recordings || new Set();
+  const providers = accumulator?.providers || new Set();
+  const artistCounts = accumulator?.artistCounts || new Map();
+  const rejections = new Map();
   let unavailable = 0;
   const maxPerArtist = Math.max(1, Number(context.rule.maxPerArtist) || 2);
+  const limit = Number.isFinite(context.limit) ? Math.max(0, context.limit) : Infinity;
+  let attempted = 0;
 
   for (const view of views) {
+    if (items.length >= limit) break;
     checkAbort(signal);
+    attempted++;
     let item;
     try {
-      item = await provider.resolveDiscovery(view.candidate, { playlistId, signal });
+      item = view.source === SOURCE.LOCAL
+        ? await provider.resolveLocal(view.localTrack, { signal })
+        : await provider.resolveDiscovery(view.candidate, { playlistId, signal });
       checkAbort(signal);
     } catch (error) {
       if (isAbort(error, signal)) throw error;
+      unavailable++;
+      continue;
+    }
+    if (!item) {
+      const reason = await lastRejectionFor(provider, view, signal);
+      if (reason) rejections.set(reason, (rejections.get(reason) || 0) + 1);
       unavailable++;
       continue;
     }
@@ -1138,10 +1637,17 @@ async function resolveDiscoveryViews(views, context) {
     for (const key of artistKeys) artistCounts.set(key, (artistCounts.get(key) || 0) + 1);
     const reason = buildReason(view, ruleKey, model);
     normalized.reason = mergeReason(reason.codes, reason.text, normalized.reason);
+    if (ruleKey === 'mix_day') {
+      normalized.reason = applyNoveltyReason(
+        normalized.reason,
+        view.noveltyCode || noveltyCodeForView(view, view.source === SOURCE.LOCAL),
+      );
+    }
+    if (view.source === SOURCE.LOCAL) normalized.source = SOURCE.LOCAL;
     items.push(normalized);
   }
 
-  return { items, unavailable };
+  return { items, unavailable, rejections, attempted };
 }
 
 // ---------------------------------------------------------------------------
@@ -1182,7 +1688,7 @@ function nameMatches(artistName, positiveNames) {
   return false;
 }
 
-function selectLocalTracks(tracks, model, config) {
+function selectLocalTracks(tracks, model, config, options = {}) {
   const limit = Math.max(1, Number(config.limits?.maxLocalTracks) || 30);
   const positives = positiveArtistNames(model);
   const sanitized = [];
@@ -1198,7 +1704,13 @@ function selectLocalTracks(tracks, model, config) {
   }
 
   const matching = sanitized.filter((entry) => entry.positive);
-  const pool = matching.length ? matching : sanitized;
+  const rest = sanitized.filter((entry) => !entry.positive);
+  // `broad` is used by mix_day: the whole non-negative library is a real
+  // familiar source, with preferred artists ordered first. The narrow pool is
+  // kept for the emergency fallback of the other rules.
+  const pool = options.broad === true
+    ? matching.concat(rest)
+    : (matching.length ? matching : sanitized);
   // Local fallback should still look like a mix: cap each artist before filling
   // any remaining slots. Without this a library sorted by one artist could
   // produce a two-track playlist.
@@ -1215,60 +1727,51 @@ function selectLocalTracks(tracks, model, config) {
   return selected;
 }
 
-async function resolveLocalTracks(tracks, context) {
-  const { provider, model, ruleKey, signal } = context;
+// Local library tracks become ordinary selectable views. That keeps one shared
+// artist cap and one dedupe path for "local familiar" + Discovery, instead of
+// resolving two independent lists and exceeding the cap after concatenation.
+function buildLocalViews(tracks, model, config, options = {}) {
   const positives = positiveArtistNames(model);
-  const items = [];
-  const recordings = new Set();
-  const providers = new Set();
-  const artistCounts = new Map();
-  let unavailable = 0;
-  const maxPerArtist = Math.max(1, Number(context.rule.maxPerArtist) || 2);
-
-  for (const track of tracks) {
-    checkAbort(signal);
-    let item;
-    try {
-      item = await provider.resolveLocal(track, { signal });
-      checkAbort(signal);
-    } catch (error) {
-      if (isAbort(error, signal)) throw error;
-      unavailable++;
-      continue;
-    }
-    if (!isPlayable(item)) {
-      unavailable++;
-      continue;
-    }
-    const view = {
+  return selectLocalTracks(tracks, model, config, options).map((input, index) => {
+    const artistKey = lower(input.artist);
+    const preferred = nameMatches(input.artist, positives);
+    const negative = Boolean(artistKey && model.negativeNames.has(artistKey));
+    const recordingKey = 'local:' + lower(input.id);
+    return {
       source: SOURCE.LOCAL,
-      preferredArtist: nameMatches(track.artist, positives),
+      localTrack: input,
+      index,
+      recordingKeys: new Set([recordingKey]),
+      recordingKey,
+      internalRecordingId: null,
+      artistRefs: artistKey ? [{ id: null, name: input.artist, keys: [artistKey] }] : [],
+      artistKeys: new Set(artistKey ? [artistKey] : []),
+      primaryArtistKey: artistKey || null,
+      tags: [],
+      genreKeys: [],
+      tagKeys: [],
+      preferredArtist: preferred,
+      negativeArtist: negative,
+      negativeRecording: false,
+      negative,
+      familiarArtist: preferred,
+      unknownArtist: !preferred,
+      genreAffinity: false,
+      tagAffinity: false,
+      affinity: preferred ? 3 : 0,
+      played: false,
+      liked: false,
+      dislikedRecording: false,
+      frequent: false,
+      familiarRecording: true,
+      identitySufficient: true,
+      confirmedLink: false,
+      listenCount: null,
       relaxed: false,
+      crossOverlap: false,
+      noveltyCode: 'novelty-familiar',
     };
-    const normalized = normalizeProviderItem(item, view, ruleKey, model);
-    if (!normalized) {
-      unavailable++;
-      continue;
-    }
-    normalized.source = SOURCE.LOCAL;
-    const reason = buildReason(view, ruleKey, model);
-    normalized.reason = mergeReason(reason.codes, reason.text, normalized.reason);
-    const keys = providerItemKeys(normalized);
-    if ((keys.recording && recordings.has(keys.recording)) ||
-        (keys.provider && providers.has(keys.provider))) {
-      continue;
-    }
-    const artistKey = lower(normalized.track.artist) || 'local';
-    const count = artistCounts.get(artistKey) || 0;
-    if (count >= maxPerArtist) continue;
-
-    if (keys.recording) recordings.add(keys.recording);
-    if (keys.provider) providers.add(keys.provider);
-    artistCounts.set(artistKey, count + 1);
-    items.push(normalized);
-  }
-
-  return { items, unavailable };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1479,6 +1982,77 @@ function markHistory(views, history) {
   return views;
 }
 
+// ---------------------------------------------------------------------------
+// Cross-playlist diversity
+// ---------------------------------------------------------------------------
+
+function storedItemIdentityKeys(item) {
+  const keys = new Set();
+  for (const key of itemRecordingKeys(item)) keys.add(key);
+  const provider = lower(item?.provider);
+  const providerId = entityKey(item?.providerTrackId ?? item?.provider_track_id);
+  if (provider && providerId) keys.add('prov:' + provider + ':' + lower(providerId));
+  return keys;
+}
+
+async function readOtherRecordings(store, playlistId, key) {
+  const avoid = new Set();
+  if (!store || typeof store.list !== 'function') return avoid;
+  let list;
+  try {
+    list = await store.list();
+  } catch {
+    return avoid;
+  }
+  if (!Array.isArray(list)) return avoid;
+
+  for (const summary of list) {
+    if (!summary || typeof summary !== 'object') continue;
+    const systemKey = text(summary.systemKey) || text(summary.system_key) || text(summary.key);
+    if (!systemKey || systemKey === key || !RULE_KEYS.includes(systemKey)) continue;
+    const id = summary.id;
+    if (id === undefined || id === null) continue;
+    if (playlistId !== null && playlistId !== undefined && String(id) === String(playlistId)) continue;
+    let record;
+    try {
+      record = await store.get(id);
+    } catch {
+      continue;
+    }
+    const items = Array.isArray(record?.items) ? record.items : [];
+    for (const item of items) {
+      for (const entry of storedItemIdentityKeys(item)) avoid.add(entry);
+    }
+  }
+  return avoid;
+}
+
+function markCrossOverlap(views, avoid) {
+  for (const view of views) {
+    view.crossOverlap = false;
+    if (!avoid || !avoid.size) continue;
+    for (const key of view.recordingKeys) {
+      if (avoid.has(key)) {
+        view.crossOverlap = true;
+        break;
+      }
+    }
+    if (view.crossOverlap) continue;
+    for (const key of candidateProviderKeys(view.candidate)) {
+      if (avoid.has(key)) {
+        view.crossOverlap = true;
+        break;
+      }
+    }
+    if (view.crossOverlap) continue;
+    if (view.source === SOURCE.LOCAL) {
+      const id = normKey(view.localTrack?.id);
+      if (id && avoid.has('prov:local:' + id)) view.crossOverlap = true;
+    }
+  }
+  return views;
+}
+
 function createPlaylistEngine({
   store,
   taste,
@@ -1546,69 +2120,244 @@ function createPlaylistEngine({
     }
   }
 
-  async function generateItems({ record, key, rule, model, playlistId, signal, state }) {
-    const seeds = deriveSeeds(model, key, settings);
+  async function generateItems({
+    record, key, rule, model, playlistId, signal, state, preferences, onProgress, avoid, target,
+  }) {
+    const seedSets = deriveSeedSets(model, key, settings);
     const history = key === 'weekly_discoveries' ? await historyOf(store, playlistId) : new Set();
+    const localTracks = readLocalTracks(localLibrary);
+    const mix = key === 'mix_day';
+    // mix_day uses the whole non-negative library as a real familiar source:
+    // preferred artists first, then every other local artist, capped/deduped.
+    const localViews = mix
+      ? buildLocalViews(localTracks, model, settings, { broad: true })
+      : [];
+    const poolMultiplier = Math.max(1, Number(settings.pool?.collectMultiplier) || 2);
+    const maxPoolCandidates = Math.max(1, Number(settings.pool?.maxCandidates) || 120);
+    const poolGoal = Math.max(target, Math.min(target * poolMultiplier, maxPoolCandidates));
 
-    let discoveryData = { candidates: [], errors: [], seedIds: [] };
-    if (seeds.length) {
-      discoveryData = await requestDiscovery(discovery, seeds, rule, model, settings, signal);
-      for (const error of discoveryData.errors) pushError(state, error);
+    emitProgress(onProgress, {
+      stage: 'pool', call: 0, candidates: 0, target, local: localViews.length,
+    });
+
+    let poolData = { candidates: [], errors: [], calls: 0, seedIds: [] };
+    if (seedSets.length) {
+      poolData = await collectPool({
+        discovery,
+        seedSets,
+        rule,
+        model,
+        config: settings,
+        signal,
+        state,
+        target,
+        poolGoal,
+        estimateSelected: (candidates) => {
+          const candidateViews = buildCandidateViews(candidates, model, graph);
+          if (mix) {
+            return selectMixDay(candidateViews, localViews, model, settings, preferences, {
+              limit: poolGoal,
+            }).views.length;
+          }
+          return selectForRule(key, candidateViews, model, settings, poolGoal).length;
+        },
+      });
     } else {
       pushError(state, 'no-seeds');
     }
 
-    const views = markHistory(
-      buildCandidateViews(discoveryData.candidates, model, graph),
-      history,
+    const poolViews = markCrossOverlap(
+      markHistory(buildCandidateViews(poolData.candidates, model, graph), history),
+      avoid,
     );
-    const selected = selectForRule(key, views, model, settings);
+    const poolLocal = mix ? markCrossOverlap(localViews, avoid) : [];
 
-    if (selected.length) {
-      state.candidates = selected.length;
-      const resolved = await resolveDiscoveryViews(selected, {
-        provider, model, rule, ruleKey: key, playlistId, signal, history,
-      });
-      if (resolved.unavailable) pushError(state, 'unavailable:' + resolved.unavailable);
-      if (resolved.items.length) {
-        return { items: resolved.items, candidates: selected.length, error: null };
+    const accumulator = {
+      recordings: new Set(),
+      providers: new Set(),
+      artistCounts: new Map(),
+    };
+    // Decide the relaxation policy once for the whole run. If the strict pool
+    // was already sufficient, shortfall rounds may not degrade into relaxed
+    // familiar/history material just to reach the count.
+    const policyViews = avoidFirst(uniqueByRecording(
+      [...poolViews, ...poolLocal].filter((view) => !view.negative),
+    ));
+    const allowRelaxed = (key === 'new_horizons' || key === 'weekly_discoveries')
+      ? strictViewsFor(key, policyViews, model).length < (Number(rule.relaxBelow) || 0)
+      : true;
+    const maxRounds = Math.max(1, Number(settings.pool?.maxSelectionRounds) || 4);
+    const share = preferences.mixNovelty / 100;
+    const desiredTotalUnfamiliar = Math.round(target * share);
+    const desiredTotalFamiliar = target - desiredTotalUnfamiliar;
+    const items = [];
+    const rejections = new Map();
+    let unavailableTotal = 0;
+    let selectedTotal = 0;
+    let rounds = 0;
+
+    // Resolution is lossy: many real candidates have no playable match. Keep
+    // selecting unused views and resolving them until the target is reached or
+    // the bounded pool/round budget is exhausted. Every round inherits the
+    // artist cap and recording/provider dedupe of the items already produced.
+    while (rounds < maxRounds && items.length < target) {
+      checkAbort(signal);
+      const remainingDiscovery = poolViews.filter((view) => !view.used);
+      const remainingLocal = mix ? poolLocal.filter((view) => !view.used) : [];
+      if (!remainingDiscovery.length && !remainingLocal.length) break;
+      const remainingSlots = target - items.length;
+
+      // Overscan later rounds by the observed resolution yield so a 20-30%
+      // match rate can still reach the target within the bounded pool. The
+      // resolver stops as soon as the remaining slots are filled.
+      let batchLimit = remainingSlots;
+      if (selectedTotal > 0 && items.length > 0) {
+        const yieldRate = items.length / selectedTotal;
+        batchLimit = Math.ceil(remainingSlots / Math.max(0.05, yieldRate));
       }
-      pushError(state, 'no-playable-candidates');
+      batchLimit = Math.max(1, Math.min(
+        batchLimit,
+        remainingDiscovery.length + remainingLocal.length,
+      ));
+      const overscan = batchLimit / Math.max(1, remainingSlots);
+
+      let selected;
+      if (mix) {
+        const current = summarizeItemNovelty(items, preferences);
+        const currentUnfamiliar = current.unfamiliar;
+        const currentFamiliar = current.total - currentUnfamiliar;
+        const desired = {
+          unfamiliar: Math.max(0, Math.min(
+            batchLimit,
+            Math.ceil(Math.max(0, desiredTotalUnfamiliar - currentUnfamiliar) * overscan),
+          )),
+          familiar: Math.max(0, Math.min(
+            batchLimit,
+            Math.ceil(Math.max(0, desiredTotalFamiliar - currentFamiliar) * overscan),
+          )),
+        };
+        selected = selectMixDay(remainingDiscovery, remainingLocal, model, settings, preferences, {
+          limit: batchLimit,
+          desired,
+          artistCounts: accumulator.artistCounts,
+        }).views;
+      } else {
+        selected = selectForRule(key, remainingDiscovery, model, settings, batchLimit, {
+          artistCounts: accumulator.artistCounts,
+          allowRelaxed,
+        });
+      }
+
+      selected = selected.filter((view) => !view.used);
+      if (!selected.length) break;
+      for (const view of selected) view.used = true;
+
+      emitProgress(onProgress, {
+        stage: 'select',
+        round: rounds + 1,
+        target,
+        candidates: selected.length,
+        remaining: remainingSlots,
+        pool: poolData.candidates.length,
+        novelty: mix ? summarizeNovelty(selected, preferences) : null,
+      });
+      emitProgress(onProgress, {
+        stage: 'resolve',
+        round: rounds + 1,
+        candidates: selected.length,
+        matched: items.length,
+      });
+
+      state.candidates = selectedTotal + selected.length;
+      const resolved = await resolveDiscoveryViews(selected, {
+        provider, model, rule, ruleKey: key, playlistId, signal, history, accumulator,
+        limit: remainingSlots,
+      });
+      selectedTotal += Number.isFinite(resolved.attempted) ? resolved.attempted : selected.length;
+      state.candidates = selectedTotal;
+      unavailableTotal += resolved.unavailable;
+      for (const [reason, count] of resolved.rejections || new Map()) {
+        rejections.set(reason, (rejections.get(reason) || 0) + count);
+      }
+      if (resolved.items.length) items.push(...resolved.items);
+      rounds++;
+      emitProgress(onProgress, {
+        stage: 'resolve',
+        round: rounds,
+        candidates: selected.length,
+        matched: items.length,
+        unavailable: resolved.unavailable,
+      });
     }
 
-    // Local fallback. It covers missing seeds, an empty provider catalog and an
-    // offline Zvuk while still producing a locally playable version.
-    const localTracks = selectLocalTracks(readLocalTracks(localLibrary), model, settings);
-    if (localTracks.length) {
-      state.candidates = localTracks.length;
-      const resolved = await resolveLocalTracks(localTracks, {
-        provider, model, rule, ruleKey: key, signal,
-      });
-      if (resolved.unavailable) pushError(state, 'unavailable:' + resolved.unavailable);
+    if (unavailableTotal) pushError(state, 'unavailable:' + unavailableTotal);
+    for (const error of rejectionErrors(rejections)) pushError(state, error);
+
+    const novelty = mix ? summarizeItemNovelty(items, preferences) : null;
+    const resultPool = { calls: poolData.calls, candidates: poolData.candidates.length };
+
+    if (items.length) {
       return {
-        items: resolved.items,
-        candidates: localTracks.length,
-        error: resolved.items.length ? null : 'local-unavailable',
+        items,
+        candidates: selectedTotal,
+        novelty,
+        target,
+        pool: resultPool,
+        rejections: Object.fromEntries(rejections),
+        error: null,
       };
     }
 
-    if (!seeds.length) pushError(state, 'local-library-empty');
+    if (selectedTotal) pushError(state, 'no-playable-candidates');
+
+    // Local fallback covers a missing provider catalog for every rule except
+    // mix_day, which already used the library as a real familiar source.
+    if (!mix) {
+      const fallback = selectLocalTracks(localTracks, model, settings);
+      if (fallback.length) {
+        state.candidates = fallback.length;
+        const fallbackViews = buildLocalViews(fallback, model, settings);
+        const resolved = await resolveDiscoveryViews(fallbackViews, {
+          provider, model, rule, ruleKey: key, playlistId, signal, history,
+        });
+        if (resolved.unavailable) pushError(state, 'unavailable:' + resolved.unavailable);
+        for (const error of rejectionErrors(resolved.rejections || new Map())) pushError(state, error);
+        return {
+          items: resolved.items,
+          candidates: fallback.length,
+          novelty: null,
+          target,
+          pool: resultPool,
+          rejections: Object.fromEntries(resolved.rejections || new Map()),
+          error: resolved.items.length ? null : 'local-unavailable',
+        };
+      }
+    }
+
+    if (!seedSets.length) pushError(state, 'local-library-empty');
     return {
       items: [],
       candidates: state.candidates,
-      error: seeds.length ? 'no-candidates' : 'no-seeds',
+      novelty,
+      target,
+      pool: resultPool,
+      rejections: Object.fromEntries(rejections),
+      error: seedSets.length ? 'no-candidates' : 'no-seeds',
     };
   }
 
   async function generate(idOrKey, options = {}) {
     const signal = options.signal;
     const reason = text(options.reason) || 'manual';
+    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+    const preferences = normalizePreferences(options.preferences);
     const startedAt = iso(nowMsOf(now));
     const state = {
       errors: [],
       maxErrors: Math.max(1, Number(settings.limits.maxErrors) || 20),
       candidates: 0,
       matched: 0,
+      onProgress,
     };
 
     let playlistId = null;
@@ -1651,10 +2400,15 @@ function createPlaylistEngine({
       checkAbort(signal);
       const model = buildModel(await safeSnapshot(state), await safeProfile(), nowMsOf(now));
       model.limits = settings.limits;
+      model.pool = settings.pool;
+      model.seeds = settings.seeds;
+      model.novelty = settings.novelty;
       personalization = model.personalization;
+      const target = targetOf(key, settings);
+      const avoid = await readOtherRecordings(store, playlistId, key);
 
       const generated = await generateItems({
-        record, key, rule, model, playlistId, signal, state,
+        record, key, rule, model, playlistId, signal, state, preferences, onProgress, avoid, target,
       });
       state.candidates = generated.candidates;
       state.matched = generated.items.length;
@@ -1695,6 +2449,44 @@ function createPlaylistEngine({
           matched: 0, errors: state.errors, playlistId, key, personalization,
         };
       }
+
+      const playable = finalItems.filter(isPlayable).length;
+      const previousPlayable = previousItemsOf(record).filter(isPlayable).length;
+      // A previous good version is a quality floor for automatic/scheduled
+      // refreshes. An explicit manual action is allowed to produce a shorter
+      // version (for example Mix novelty 0 legitimately trims the new side);
+      // the old version stays in history. With no previous playable baseline
+      // (first run, or a previous version that was entirely unavailable) a
+      // partial version with at least one playable item is allowed.
+      if (reason !== 'manual' && previousPlayable > 0) {
+        const threshold = Math.max(preferences.minItems, Math.ceil(previousPlayable * 0.5));
+        if (playable < threshold) {
+          pushError(state, 'below-minimum');
+          state.matched = playable;
+          await setStatusSafely(playlistId, 'error', personalization, 'below-minimum');
+          await recordRunSafely({
+            playlistId, startedAt, finishedAt: iso(nowMsOf(now)), reason,
+            result: 'failed', candidates: state.candidates, matched: playable,
+            errors: state.errors, versionId: null,
+          });
+          return {
+            result: 'failed', version: null, candidates: state.candidates,
+            matched: playable, errors: state.errors, playlistId, key, personalization,
+            target, pool: generated.pool || null,
+            novelty: key === 'mix_day' ? summarizeItemNovelty(finalItems, preferences) : null,
+            rejections: generated.rejections || {},
+          };
+        }
+      }
+
+      const novelty = key === 'mix_day' ? summarizeItemNovelty(finalItems, preferences) : null;
+      emitProgress(onProgress, {
+        stage: 'commit',
+        items: finalItems.length,
+        playable,
+        target,
+        novelty,
+      });
 
       let version;
       try {
@@ -1745,6 +2537,10 @@ function createPlaylistEngine({
         playlistId,
         key,
         personalization,
+        target,
+        pool: generated.pool || null,
+        novelty,
+        rejections: generated.rejections || {},
       };
     } catch (error) {
       if (isAbort(error, signal)) {

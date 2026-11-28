@@ -21,6 +21,16 @@ const ALLOWED_REASON_CODES = new Set([
   'weekly-discovery',
   'local-library',
   'pinned',
+  'novelty-familiar',
+  'novelty-known-artist',
+  'novelty-new-artist',
+  'novelty-unknown',
+]);
+const NOVELTY_CODES = new Set([
+  'novelty-familiar',
+  'novelty-known-artist',
+  'novelty-new-artist',
+  'novelty-unknown',
 ]);
 
 // ---------------------------------------------------------------------------
@@ -294,10 +304,12 @@ function defaultDiscoveryItem(candidate) {
 
 function createProvider(options = {}) {
   const calls = { discovery: [], local: [] };
+  const rejectionCalls = [];
   const unplayable = options.unplayable || new Set();
   let localIndex = 0;
   return {
     calls,
+    rejectionCalls,
     async resolveDiscovery(candidate, context) {
       calls.discovery.push({ candidate, context });
       if (options.controller && calls.discovery.length === options.abortAfter) {
@@ -309,6 +321,16 @@ function createProvider(options = {}) {
         return options.itemFor(candidate, calls.discovery.length - 1, context);
       }
       return defaultDiscoveryItem(candidate);
+    },
+    lastRejection(recordingMbid) {
+      rejectionCalls.push(recordingMbid);
+      if (typeof options.lastRejection === 'function') {
+        return options.lastRejection(recordingMbid, rejectionCalls.length - 1);
+      }
+      if (options.rejections && Object.prototype.hasOwnProperty.call(options.rejections, recordingMbid)) {
+        return options.rejections[recordingMbid];
+      }
+      return null;
     },
     async resolveLocal(track, context) {
       calls.local.push({ track, context });
@@ -404,6 +426,41 @@ function candidate(artist, index, overrides = {}) {
   };
 }
 
+// Distinct artists with one track each. Two chunks of 30 make a 60-candidate
+// pool, enough for the mix_day target without relying on per-artist duplicates.
+function distinctCandidates(prefix, start, count) {
+  const output = [];
+  for (let i = 0; i < count; i++) {
+    const artist = {
+      key: `${prefix}${start + i}`,
+      mbid: `artist-${prefix}-${start + i}`,
+      name: `${prefix} ${start + i}`,
+    };
+    output.push(candidate(artist, start + i));
+  }
+  return output;
+}
+
+function storedItem(recordingId, position, artist = 'Stored') {
+  return {
+    recordingId,
+    provider: 'zvuk',
+    providerTrackId: `zvuk-${recordingId}`,
+    providerParentId: '',
+    position,
+    source: 'listenbrainz',
+    reason: { codes: ['listenbrainz'] },
+    confidence: 'metadata',
+    availability: 'available',
+    track: {
+      id: `z-${recordingId}`,
+      title: `Stored ${recordingId}`,
+      artist,
+      source: 'zvuk',
+    },
+  };
+}
+
 function makeEngine({ store, taste, graph, discovery, provider, localLibrary = null, now }) {
   return createPlaylistEngine({
     store,
@@ -433,6 +490,27 @@ function maxArtistCount(items) {
     counts.set(key, (counts.get(key) || 0) + 1);
   }
   return Math.max(0, ...counts.values());
+}
+
+function noveltyCodes(item) {
+  const codes = Array.isArray(item?.reason?.codes) ? item.reason.codes : [];
+  return codes.filter((code) => NOVELTY_CODES.has(code));
+}
+
+function noveltyCounts(items) {
+  const counts = {
+    familiar: 0, knownArtist: 0, newArtist: 0, unknown: 0, total: items.length,
+  };
+  for (const item of items) {
+    const codes = noveltyCodes(item);
+    assert.equal(codes.length, 1, 'exactly one novelty code per mix item');
+    if (codes[0] === 'novelty-familiar') counts.familiar += 1;
+    else if (codes[0] === 'novelty-known-artist') counts.knownArtist += 1;
+    else if (codes[0] === 'novelty-new-artist') counts.newArtist += 1;
+    else counts.unknown += 1;
+  }
+  counts.unfamiliar = counts.total - counts.familiar;
+  return counts;
 }
 
 // ---------------------------------------------------------------------------
@@ -526,7 +604,8 @@ test('mix_day builds a bounded, diverse version with reasons and a run', async (
   assert.deepEqual(items.map((item) => item.position), items.map((_, i) => i + 1));
 
   const recommend = discovery.calls.recommend;
-  assert.equal(recommend.length, 1, 'exactly one isolated Discovery recommendation');
+  assert.ok(recommend.length >= 1 && recommend.length <= 4,
+    'adaptive pool respects the request budget');
   assert.ok(recommend[0].seedIds.length >= 1 && recommend[0].seedIds.length <= 4);
   assert.equal(recommend[0].mode, 'easy');
   assert.equal(recommend[0].count, 30);
@@ -590,7 +669,7 @@ test('around_favorite excludes liked and frequent recordings, max two per artist
   assert.equal(items.some((item) => item.recordingId === 201), false, 'frequent recording excluded');
   assert.equal(items.some((item) => item.recordingId === 202), false, 'liked recording excluded');
   assert.ok(maxArtistCount(items) <= 2);
-  assert.equal(discovery.calls.recommend.length, 1);
+  assert.ok(discovery.calls.recommend.length >= 1 && discovery.calls.recommend.length <= 4);
   assert.equal(discovery.calls.recommend[0].mode, 'medium');
   assert.ok(discovery.calls.recommend[0].seedIds.length <= 4);
 });
@@ -766,7 +845,7 @@ test('weekly_discoveries excludes recording ids from previous versions and uses 
   assert.ok(items.every((item) => item.reason.codes.includes('weekly-discovery')));
   assert.ok(maxArtistCount(items) <= 2);
   assert.equal(store._versionCount('weekly_discoveries'), 2);
-  assert.equal(discovery.calls.recommend.length, 1);
+  assert.ok(discovery.calls.recommend.length >= 1 && discovery.calls.recommend.length <= 4);
   assert.equal(discovery.calls.recommend[0].mode, 'medium');
   assert.ok(discovery.calls.recommend[0].seedIds.length <= 4);
 });
@@ -946,7 +1025,7 @@ test('pins, exclusions and ordered positions are applied before commit', async (
   ]);
 
   const candidates = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 12; i++) {
     const artist = { key: 'c' + i, mbid: 'artist-c-' + i, name: 'Candidate ' + i };
     candidates.push(candidate(artist, i, { recordingId: 301 + i }));
   }
@@ -1078,4 +1157,627 @@ test('the default config exposes the four documented smart playlist types', () =
   assert.equal(SYSTEM_PLAYLISTS.length, 4);
   assert.ok(SYSTEM_PLAYLISTS.some((entry) => entry.system_key === 'mix_day'));
   assert.ok(SYSTEM_PLAYLISTS.every((entry) => entry.type === 'smart'));
+});
+
+test('config exposes targets, candidate pool and request budget', () => {
+  assert.deepEqual(CONFIG.targets, {
+    mix_day: 50,
+    around_favorite: 30,
+    new_horizons: 30,
+    weekly_discoveries: 30,
+  });
+  for (const key of Object.keys(CONFIG.targets)) {
+    assert.equal(CONFIG.rules[key].target, CONFIG.targets[key]);
+  }
+  assert.equal(CONFIG.pool.maxCalls, 4);
+  assert.equal(CONFIG.pool.candidateCount, 30);
+  assert.equal(CONFIG.pool.maxCandidates, 120);
+  assert.equal(CONFIG.pool.seedsPerCall, 4);
+  assert.equal(CONFIG.pool.collectMultiplier, 4);
+  assert.equal(CONFIG.pool.maxSelectionRounds, 4);
+  assert.deepEqual(CONFIG.pool.modes.slice().sort(), ['easy', 'hard', 'medium']);
+  assert.equal(CONFIG.limits.maxCandidates, 30, 'one Discovery response stays at 30');
+  assert.deepEqual(CONFIG.novelty.codes, [
+    'novelty-familiar', 'novelty-known-artist', 'novelty-new-artist', 'novelty-unknown',
+  ]);
+  assert.ok(CONFIG.novelty.mixLocalShare > 0 && CONFIG.novelty.mixLocalShare <= 0.5);
+});
+
+test('adaptive pool reaches the mix_day target with diversified calls and seeds', async () => {
+  const seeds = [
+    { key: 's1', mbid: 'artist-seed-1', name: 'Seed One' },
+    { key: 's2', mbid: 'artist-seed-2', name: 'Seed Two' },
+    { key: 's3', mbid: 'artist-seed-3', name: 'Seed Three' },
+  ];
+  const discovery = createDiscovery((seedIds, call) => {
+    if (call === 1) return distinctCandidates('a', 0, 30);
+    if (call === 2) return distinctCandidates('b', 0, 30);
+    return [];
+  });
+  const store = createStore();
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({
+      preferredArtists: seeds.map((artist, index) => ({
+        id: index + 1, mbid: artist.mbid, name: artist.name, score: 5 - index,
+      })),
+    })),
+    graph: createGraph(snapshot()),
+    discovery,
+    provider: createProvider(),
+  });
+
+  const result = await engine.generate('mix_day', { preferences: { mixNovelty: 100, minItems: 1 } });
+  assert.equal(result.result, 'updated');
+  assert.equal(result.target, 50);
+  assert.equal(result.matched, 50);
+  assert.equal(result.pool.calls, 3);
+  assert.equal(result.pool.candidates, 60);
+  assert.equal(discovery.calls.recommend.length, 3,
+    'bounded collection stops when the fixture has no more candidates');
+  assert.equal(discovery.calls.recommend[0].count, 30);
+  assert.equal(discovery.calls.recommend[1].count, 30);
+  assert.equal(discovery.calls.recommend[0].mode, 'easy');
+  assert.equal(discovery.calls.recommend[1].mode, 'medium');
+  assert.equal(discovery.calls.recommend[2].mode, 'hard');
+  assert.notDeepEqual(
+    discovery.calls.recommend[0].seedIds,
+    discovery.calls.recommend[1].seedIds,
+    'later calls rotate the seed set',
+  );
+  const items = store._current('mix_day');
+  assert.equal(items.items.length, 50);
+  assert.ok(items.items.every((item) => noveltyCodes(item).length === 1));
+});
+
+test('adaptive pool never exceeds the hard request budget', async () => {
+  const seeds = [
+    { key: 's1', mbid: 'artist-seed-1', name: 'Seed One' },
+    { key: 's2', mbid: 'artist-seed-2', name: 'Seed Two' },
+    { key: 's3', mbid: 'artist-seed-3', name: 'Seed Three' },
+    { key: 's4', mbid: 'artist-seed-4', name: 'Seed Four' },
+    { key: 's5', mbid: 'artist-seed-5', name: 'Seed Five' },
+    { key: 's6', mbid: 'artist-seed-6', name: 'Seed Six' },
+  ];
+  const discovery = createDiscovery((seedIds, call) =>
+    distinctCandidates('budget', (call - 1) * 10, 10));
+  const store = createStore();
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({
+      preferredArtists: seeds.map((artist, index) => ({
+        id: index + 1, mbid: artist.mbid, name: artist.name, score: 5 - index,
+      })),
+    })),
+    graph: createGraph(snapshot()),
+    discovery,
+    provider: createProvider(),
+  });
+
+  const result = await engine.generate('mix_day', { preferences: { mixNovelty: 100, minItems: 1 } });
+  assert.equal(result.result, 'updated');
+  assert.equal(discovery.calls.recommend.length, 4, 'budget stops the loop');
+  assert.equal(result.pool.calls, 4);
+  assert.equal(result.pool.candidates, 40);
+  assert.ok(result.pool.candidates <= CONFIG.pool.maxCandidates);
+  assert.equal(result.matched, 40);
+  assert.ok(result.matched < result.target, 'thin pool stays honestly below target');
+});
+
+test('mix_day novelty 0/50/100 is classified honestly and hits the requested share', async () => {
+  const familiar = [];
+  const known = [];
+  const fresh = [];
+  const artists = [];
+  const recordings = [];
+  const recordingArtists = [];
+  const events = [];
+
+  for (let i = 0; i < 10; i++) {
+    const artist = { key: 'fam' + i, mbid: 'artist-fam-' + i, name: 'Familiar ' + i };
+    familiar.push(artist);
+    artists.push({ id: i + 1, mbid: artist.mbid, name: artist.name });
+    for (let j = 0; j < 2; j++) {
+      const recordingId = 100 + i * 2 + j;
+      recordings.push({ id: recordingId, mbid: `mb-fam-${i}-${j}`, title: `Familiar ${i}-${j}` });
+      recordingArtists.push({ recording_id: recordingId, artist_id: i + 1 });
+      events.push({ id: `e-${recordingId}`, type: 'complete', recording_id: recordingId });
+    }
+    const knownArtist = { key: 'known' + i, mbid: 'artist-known-' + i, name: 'Known ' + i };
+    known.push(knownArtist);
+    const freshArtist = { key: 'new' + i, mbid: 'artist-new-' + i, name: 'New ' + i };
+    fresh.push(freshArtist);
+  }
+
+  let index = 0;
+  const familiarCandidates = [];
+  for (let i = 0; i < 10; i++) {
+    for (let j = 0; j < 2; j++) {
+      familiarCandidates.push(candidate(familiar[i], index++, {
+        id: `mb-fam-${i}-${j}`,
+        recordingId: 100 + i * 2 + j,
+      }));
+    }
+  }
+  const knownCandidates = [];
+  for (let i = 0; i < 10; i++) {
+    for (let j = 0; j < 2; j++) {
+      knownCandidates.push(candidate(known[i], index++, {
+        id: `mb-known-${i}-${j}`,
+        recordingId: 200 + i * 2 + j,
+      }));
+    }
+  }
+  const freshCandidates = [];
+  for (let i = 0; i < 10; i++) {
+    for (let j = 0; j < 2; j++) {
+      freshCandidates.push(candidate(fresh[i], index++, {
+        id: `mb-new-${i}-${j}`,
+        recordingId: 300 + i * 2 + j,
+      }));
+    }
+  }
+
+  const snapshotData = snapshot({
+    artists,
+    recordings,
+    recordingArtists,
+    events,
+  });
+  function makeNoveltySetup() {
+    const store = createStore();
+    const discovery = createDiscovery((seedIds, call) => {
+      if (call === 1) return familiarCandidates.concat(knownCandidates.slice(0, 10));
+      if (call === 2) return knownCandidates.slice(10).concat(freshCandidates);
+      return [];
+    });
+    const engine = makeEngine({
+      store,
+      taste: createTaste(profile({
+        preferredArtists: known.map((artist, i) => ({
+          id: 500 + i, mbid: artist.mbid, name: artist.name, score: 2,
+        })),
+      })),
+      graph: createGraph(snapshotData),
+      discovery,
+      provider: createProvider(),
+    });
+    return { store, engine };
+  }
+
+  const familiarSetup = makeNoveltySetup();
+  const familiarRun = await familiarSetup.engine.generate('mix_day', {
+    preferences: { mixNovelty: 0, minItems: 1 },
+  });
+  assert.equal(familiarRun.result, 'updated');
+  const familiarItems = familiarSetup.store._current('mix_day').items;
+  const familiarCounts = noveltyCounts(familiarItems);
+  assert.equal(familiarCounts.unfamiliar, 0, '0 requests familiar only');
+  assert.equal(familiarCounts.familiar, familiarCounts.total);
+  assert.equal(familiarRun.novelty.unfamiliarShare, 0);
+
+  const mixedSetup = makeNoveltySetup();
+  const mixedRun = await mixedSetup.engine.generate('mix_day', {
+    preferences: { mixNovelty: 50, minItems: 1 },
+  });
+  assert.equal(mixedRun.result, 'updated');
+  const mixedItems = mixedSetup.store._current('mix_day').items;
+  const mixedCounts = noveltyCounts(mixedItems);
+  assert.ok(Math.abs(mixedCounts.unfamiliar / mixedCounts.total - 0.5) <= 0.12,
+    `honest 50% mix, got ${mixedCounts.unfamiliar}/${mixedCounts.total}`);
+  assert.ok(mixedCounts.familiar > 0 && mixedCounts.unfamiliar > 0);
+  assert.equal(mixedRun.novelty.unfamiliarShare,
+    Math.round((mixedCounts.unfamiliar / mixedCounts.total) * 100));
+
+  const newSetup = makeNoveltySetup();
+  const newRun = await newSetup.engine.generate('mix_day', {
+    preferences: { mixNovelty: 100, minItems: 1 },
+  });
+  assert.equal(newRun.result, 'updated');
+  const newCounts = noveltyCounts(newSetup.store._current('mix_day').items);
+  assert.equal(newCounts.familiar, 0, '100 requests new music only');
+  assert.ok(newCounts.knownArtist > 0, 'known-artist is a real unfamiliar class');
+  assert.ok(newCounts.newArtist > 0, 'new-artist is a real unfamiliar class');
+});
+
+test('unknown identity is classified as novelty-unknown without fabrication', async () => {
+  const unknownCandidates = [
+    { id: 'mb-unknown-1', recording: { id: 'mb-unknown-1', title: 'Unknown one' } },
+    { id: 'mb-unknown-2', recording: { id: 'mb-unknown-2', title: 'Unknown two' } },
+  ];
+  const store = createStore();
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery(unknownCandidates),
+    provider: createProvider(),
+  });
+  const result = await engine.generate('mix_day', {
+    preferences: { mixNovelty: 50, minItems: 1 },
+  });
+  assert.equal(result.result, 'updated');
+  const counts = noveltyCounts(store._current('mix_day').items);
+  assert.equal(counts.unknown, counts.total);
+  assert.equal(counts.familiar + counts.knownArtist + counts.newArtist, 0);
+});
+
+test('automatic below-minimum refresh keeps the previous version', async () => {
+  const store = createStore();
+  const previousItems = [];
+  for (let i = 0; i < 20; i++) previousItems.push(storedItem(7000 + i, i + 1));
+  const previous = store._seedVersion('mix_day', previousItems);
+
+  const candidates = distinctCandidates('thin', 0, 5);
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery(candidates),
+    provider: createProvider(),
+  });
+
+  const result = await engine.generate('mix_day', {
+    reason: 'schedule',
+    preferences: { mixNovelty: 50, minItems: 10 },
+  });
+  assert.equal(result.result, 'failed');
+  assert.equal(result.version, null);
+  assert.equal(result.matched, 5);
+  assert.ok(result.errors.includes('below-minimum'));
+  assert.equal(store._versionCount('mix_day'), 1, 'previous version is preserved');
+  assert.equal(store._current('mix_day').id, previous.id);
+  const run = store._runs.at(-1);
+  assert.equal(run.result, 'failed');
+  assert.equal(run.versionId, null);
+  assert.ok(run.errors.includes('below-minimum'));
+});
+
+test('manual below-minimum action commits a shorter honest version', async () => {
+  const store = createStore();
+  const previousItems = [];
+  for (let i = 0; i < 20; i++) previousItems.push(storedItem(7020 + i, i + 1));
+  const previous = store._seedVersion('mix_day', previousItems);
+
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery(distinctCandidates('manual-thin', 0, 5)),
+    provider: createProvider(),
+  });
+
+  const result = await engine.generate('mix_day', {
+    reason: 'manual',
+    preferences: { mixNovelty: 50, minItems: 10 },
+  });
+  assert.equal(result.result, 'updated');
+  assert.equal(result.version !== null, true);
+  assert.equal(result.matched, 5);
+  assert.equal(result.errors.includes('below-minimum'), false);
+  assert.equal(store._versionCount('mix_day'), 2);
+  assert.equal(store._current('mix_day').items.length, 5, 'shorter manual version commits');
+  assert.equal(store._record('mix_day').versions[0].id, previous.id,
+    'the previous longer version remains in history');
+  const run = store._runs.at(-1);
+  assert.equal(run.result, 'updated');
+  assert.equal(run.versionId !== null, true);
+});
+
+test('a first run may be partial when at least one item is playable', async () => {
+  const store = createStore();
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery(distinctCandidates('partial', 0, 3)),
+    provider: createProvider(),
+  });
+
+  const result = await engine.generate('mix_day', {
+    preferences: { mixNovelty: 50, minItems: 10 },
+  });
+  assert.equal(result.result, 'updated');
+  assert.equal(result.matched, 3);
+  assert.equal(result.errors.includes('below-minimum'), false);
+  assert.equal(store._current('mix_day').items.length, 3);
+});
+
+test('cross-playlist diversity avoids heavy recording overlap', async () => {
+  const store = createStore();
+  const other = [];
+  for (let i = 0; i < 10; i++) other.push(storedItem(9000 + i, i + 1));
+  store._seedVersion('around_favorite', other);
+
+  const overlapping = [];
+  for (let i = 0; i < 10; i++) {
+    const artist = { key: 'ov' + i, mbid: 'artist-ov-' + i, name: 'Overlap ' + i };
+    overlapping.push(candidate(artist, i, { id: `mb-ov-${i}`, recordingId: 9000 + i }));
+  }
+  const fresh = distinctCandidates('fresh', 0, 50);
+  const discovery = createDiscovery((seedIds, call) => {
+    if (call === 1) return overlapping.concat(fresh.slice(0, 20));
+    if (call === 2) return fresh.slice(20);
+    return [];
+  });
+
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery,
+    provider: createProvider(),
+  });
+
+  const result = await engine.generate('mix_day', {
+    preferences: { mixNovelty: 100, minItems: 1 },
+  });
+  assert.equal(result.result, 'updated');
+  assert.equal(result.matched, 50);
+  const items = store._current('mix_day').items;
+  const overlap = items.filter((item) => item.recordingId >= 9000 && item.recordingId < 9010);
+  assert.equal(overlap.length, 0, 'fresh pool fully replaces the other playlist');
+});
+
+test('cross-playlist overlap is allowed when the pool is thin', async () => {
+  const store = createStore();
+  store._seedVersion('around_favorite', [
+    storedItem(9100, 1), storedItem(9101, 2), storedItem(9102, 3),
+  ]);
+  const overlapping = [];
+  for (let i = 0; i < 3; i++) {
+    const artist = { key: 'thinov' + i, mbid: 'artist-thinov-' + i, name: 'Thin Overlap ' + i };
+    overlapping.push(candidate(artist, i, { id: `mb-thinov-${i}`, recordingId: 9100 + i }));
+  }
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery(overlapping),
+    provider: createProvider(),
+  });
+  const result = await engine.generate('mix_day', {
+    preferences: { mixNovelty: 100, minItems: 1 },
+  });
+  assert.equal(result.result, 'updated');
+  assert.equal(result.matched, 3, 'overlap is a preference, not a hard exclusion');
+});
+
+test('mix_day uses the local library as a real familiar source', async () => {
+  const localTracks = [];
+  for (let i = 0; i < 10; i++) {
+    for (let j = 0; j < 2; j++) {
+      localTracks.push({
+        id: `local-fam-${i}-${j}`,
+        title: `Local ${i}-${j}`,
+        artist: `Local Artist ${i}`,
+        album: 'Home',
+        duration: 120,
+        format: 'FLAC',
+        path: `C:\\Music\\local-${i}-${j}.flac`,
+      });
+    }
+  }
+  const store = createStore();
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({
+      preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed', score: 5 }],
+      preferredGenres: [{ name: 'Rock', score: 2 }],
+    })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery((seedIds, call) => {
+      if (call === 1) return distinctCandidates('localnew', 0, 30);
+      if (call === 2) return distinctCandidates('localnew', 30, 30);
+      return [];
+    }),
+    provider: createProvider(),
+    localLibrary: createLocalLibrary(localTracks),
+  });
+
+  const result = await engine.generate('mix_day', {
+    preferences: { mixNovelty: 50, minItems: 10 },
+  });
+  assert.equal(result.result, 'updated');
+  const items = store._current('mix_day').items;
+  const local = items.filter((item) => item.source === 'local');
+  const discovery = items.filter((item) => item.source !== 'local');
+  assert.ok(local.length >= 5, 'local library is not only an emergency fallback');
+  assert.ok(discovery.length > 0, 'Discovery supplies the new side of the mix');
+  assert.ok(local.length / items.length <= 0.45, 'local stays a share, not the whole mix');
+  assert.ok(items.every((item) => noveltyCodes(item).length === 1));
+  for (const item of local) {
+    assert.ok(item.reason.codes.includes('local-library'));
+    assert.equal(item.track.path, undefined);
+  }
+  assert.equal(JSON.stringify(items).includes('local-0-0.flac'), false);
+});
+
+test('progress stages are ordered pool -> select -> resolve -> commit', async () => {
+  const stages = [];
+  const store = createStore();
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery((seedIds, call) =>
+      call === 1 ? distinctCandidates('progress', 0, 12) : []),
+    provider: createProvider(),
+  });
+
+  const result = await engine.generate('mix_day', {
+    preferences: { mixNovelty: 50, minItems: 1 },
+    onProgress(payload) {
+      stages.push(payload.stage);
+      if (payload.stage === 'select') assert.equal(payload.target, 50);
+      if (payload.stage === 'commit') assert.ok(payload.items > 0);
+    },
+  });
+  assert.equal(result.result, 'updated');
+  for (const stage of ['pool', 'select', 'resolve', 'commit']) {
+    assert.ok(stages.includes(stage), `missing ${stage} progress stage`);
+  }
+  assert.ok(stages.indexOf('pool') < stages.indexOf('select'));
+  assert.ok(stages.indexOf('select') < stages.indexOf('resolve'));
+  assert.ok(stages.indexOf('resolve') < stages.indexOf('commit'));
+});
+
+test('provider rejection reasons are aggregated, not repeated per candidate', async () => {
+  const candidates = distinctCandidates('reject', 0, 6);
+  const rejectedMbids = new Set(candidates.slice(0, 4).map((entry) => entry.id));
+  const provider = createProvider({
+    failDiscovery: true,
+    lastRejection(recordingMbid) {
+      return rejectedMbids.has(recordingMbid) ? 'not-found' : 'artist-mismatch';
+    },
+  });
+  const store = createStore();
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery(candidates),
+    provider,
+  });
+
+  const result = await engine.generate('around_favorite', {
+    preferences: { mixNovelty: 50, minItems: 1 },
+  });
+  assert.equal(result.result, 'failed');
+  const rejectionErrors = result.errors.filter((error) => error.startsWith('rejected:'));
+  assert.deepEqual(rejectionErrors.sort(), ['rejected:artist-mismatch:2', 'rejected:not-found:4']);
+  assert.equal(provider.rejectionCalls.length, 6, 'one lookup per rejected candidate');
+  const run = store._runs.at(-1);
+  assert.ok(run.errors.includes('rejected:not-found:4'));
+  assert.ok(run.errors.includes('rejected:artist-mismatch:2'));
+  assert.equal(run.errors.filter((error) => error.startsWith('rejected:')).length, 2);
+});
+
+test('shortfall rounds resolve unused views and reach the target without duplicates', async () => {
+  const pool = distinctCandidates('shortfall', 0, 60)
+    .map((entry, index) => ({ ...entry, recordingId: 5000 + index }));
+  const unplayable = new Set(pool.slice(0, 25).map((entry) => entry.id));
+  const discovery = createDiscovery((seedIds, call) => {
+    if (call === 1) return pool.slice(0, 30);
+    if (call === 2) return pool.slice(30);
+    return [];
+  });
+  const provider = createProvider({ unplayable });
+  const store = createStore();
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery,
+    provider,
+  });
+
+  const result = await engine.generate('around_favorite', {
+    preferences: { mixNovelty: 50, minItems: 10 },
+  });
+  assert.equal(result.result, 'updated');
+  assert.equal(result.target, 30);
+  assert.equal(result.matched, 30, 'extra resolve round fills the shortfall');
+  assert.equal(result.pool.calls, 3);
+  assert.equal(result.pool.candidates, 60);
+  assert.equal(provider.calls.discovery.length, 55,
+    'first 30 views plus 25 unused views in the shortfall round');
+
+  const items = store._current('around_favorite').items;
+  assert.equal(items.length, 30);
+  assert.equal(maxArtistCount(items) <= 2, true);
+  assert.equal(new Set(items.map((item) => item.recordingId)).size, 30, 'no duplicate recordings');
+  assert.equal(new Set(items.map((item) => item.providerTrackId)).size, 30, 'no duplicate provider tracks');
+});
+
+test('a genuinely larger playable result commits over a smaller previous version', async () => {
+  const store = createStore();
+  const previousItems = [];
+  for (let i = 0; i < 5; i++) previousItems.push(storedItem(8000 + i, i + 1));
+  store._seedVersion('around_favorite', previousItems);
+
+  const candidates = distinctCandidates('larger', 0, 12)
+    .map((entry, index) => ({ ...entry, recordingId: 8100 + index }));
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery(candidates),
+    provider: createProvider(),
+  });
+
+  const result = await engine.generate('around_favorite', {
+    preferences: { mixNovelty: 50, minItems: 10 },
+  });
+  assert.equal(result.result, 'updated');
+  assert.equal(result.matched, 12);
+  assert.equal(store._versionCount('around_favorite'), 2);
+  assert.equal(store._current('around_favorite').items.length, 12);
+  const run = store._runs.at(-1);
+  assert.equal(run.result, 'updated');
+  assert.equal(run.versionId !== null, true);
+});
+
+test('mix_day local breadth comes from the whole non-negative library', async () => {
+  const preferred = [0, 1, 2].map((i) => ({
+    id: i + 1,
+    mbid: `artist-preferred-${i}`,
+    name: `Preferred Artist ${i}`,
+    score: 5,
+  }));
+  const tracks = [];
+  let localIndex = 0;
+  // Only three preferred artists, two tracks each. The remaining 6146 tracks
+  // belong to other artists; the narrow matcher must not collapse to six.
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 2; j++) {
+      tracks.push({
+        id: `local-preferred-${i}-${j}`,
+        title: `Preferred ${i}-${j}`,
+        artist: `Preferred Artist ${i}`,
+        album: 'Home',
+        duration: 120,
+        format: 'FLAC',
+        path: `C:\\Music\\preferred-${i}-${j}.flac`,
+      });
+      localIndex++;
+    }
+  }
+  for (let artist = 0; tracks.length < 6152; artist++) {
+    for (let j = 0; j < 2 && tracks.length < 6152; j++) {
+      tracks.push({
+        id: `local-other-${artist}-${j}`,
+        title: `Other ${artist}-${j}`,
+        artist: `Library Artist ${artist}`,
+        album: 'Home',
+        duration: 120,
+        format: 'MP3',
+        path: `C:\\Music\\other-${artist}-${j}.mp3`,
+      });
+      localIndex++;
+    }
+  }
+  const store = createStore();
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: preferred })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery([]),
+    provider: createProvider(),
+    localLibrary: createLocalLibrary(tracks),
+  });
+
+  const result = await engine.generate('mix_day', {
+    preferences: { mixNovelty: 0, minItems: 15 },
+  });
+  assert.equal(result.result, 'updated');
+  const items = store._current('mix_day').items;
+  assert.ok(items.length >= 15, `broad local pool produced ${items.length} local items`);
+  assert.ok(items.every((item) => item.source === 'local'));
+  assert.ok(items.every((item) => item.reason.codes.includes('novelty-familiar')));
+  assert.ok(items.some((item) => item.track.artist.startsWith('Preferred Artist')));
+  assert.ok(items.some((item) => item.track.artist.startsWith('Library Artist')));
+  assert.ok(maxArtistCount(items) <= 2);
+  assert.equal(JSON.stringify(items).includes('.flac'), false);
+  assert.equal(JSON.stringify(items).includes('.mp3'), false);
 });

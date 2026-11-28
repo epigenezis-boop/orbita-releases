@@ -373,6 +373,21 @@ class GraphRepository {
     return this.sql('SELECT id, mbid, title, duration_ms FROM recording WHERE mbid = ?').get(id) || null;
   }
 
+  findProviderMappings(recordingMbid, provider = 'zvuk') {
+    const recording = this.findRecordingByMbid(recordingMbid);
+    if (!recording) return [];
+    return this.sql(`SELECT provider, provider_id, provider_parent_id, confidence
+      FROM provider_mapping WHERE entity_type = 'recording' AND entity_id = ? AND provider = ?
+      ORDER BY CASE confidence WHEN 'identifier' THEN 0 WHEN 'metadata' THEN 1
+        WHEN 'acoustic' THEN 2 ELSE 3 END, id ASC`).all(recording.id, provider)
+      .map((row) => ({
+        provider: row.provider,
+        providerId: String(row.provider_id),
+        providerParentId: row.provider_parent_id ? String(row.provider_parent_id) : '',
+        confidence: row.confidence,
+      }));
+  }
+
   recordAutomaticMapping(recordingMbid, track, confidence = 'metadata') {
     const id = mbid(recordingMbid);
     if (!id || !track?.id) return false;

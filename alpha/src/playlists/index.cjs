@@ -3,16 +3,52 @@
 // Application-level playlist facade: serializes manual and scheduled writes,
 // exposes only display-safe data and owns the scheduler lifecycle.
 
-function createPlaylistService({ store, engine, provider, scheduler, log = () => {} } = {}) {
+function createPlaylistService({ store, engine, provider, scheduler, log = () => {}, onProgress = () => {} } = {}) {
   if (!store || !engine) throw new TypeError('playlist service requires store and engine');
   let tail = Promise.resolve();
   let stopped = false;
+  // One pending generation per playlist. Repeated clicks and the scheduler must
+  // never start a parallel generation for the same playlist.
+  const pending = new Map();
 
   const serial = (operation) => {
     const task = tail.then(operation);
     tail = task.catch(() => {});
     return task;
   };
+
+  function cancelledResult(playlistId) {
+    return {
+      result: 'cancelled', version: null, candidates: 0, matched: 0,
+      errors: ['cancelled'], playlistId,
+    };
+  }
+
+  function combineSignals(signals) {
+    const active = (Array.isArray(signals) ? signals : [signals])
+      .filter((signal) => signal && typeof signal.addEventListener === 'function');
+    if (!active.length) return undefined;
+    if (active.length === 1) return active[0];
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function') {
+      return AbortSignal.any(active);
+    }
+    const controller = new AbortController();
+    for (const signal of active) {
+      if (signal.aborted) {
+        controller.abort(signal.reason);
+        break;
+      }
+      signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
+    }
+    return controller.signal;
+  }
+
+  function preferences() {
+    if (typeof store.preferences === 'function') {
+      try { return store.preferences(); } catch { /* fall through */ }
+    }
+    return { mixNovelty: 50, minItems: 10 };
+  }
 
   function playlistOrThrow(id) {
     const value = store.get(id);
@@ -79,7 +115,7 @@ function createPlaylistService({ store, engine, provider, scheduler, log = () =>
 
   const service = {
     list() {
-      return { auto: store.settings().auto, playlists: store.list() };
+      return { auto: store.settings().auto, preferences: preferences(), playlists: store.list() };
     },
     get(id) {
       const value = playlistOrThrow(id);
@@ -111,7 +147,24 @@ function createPlaylistService({ store, engine, provider, scheduler, log = () =>
       return store.setAuto(enabled === true);
     },
     update(id, options = {}) {
-      return serial(async () => {
+      const key = String(id);
+      if (pending.has(key)) {
+        return Promise.resolve({
+          result: 'skipped', version: null, candidates: 0, matched: 0,
+          errors: ['already-running'],
+        });
+      }
+      const controller = new AbortController();
+      const entry = { controller, promise: null };
+      pending.set(key, entry);
+
+      const emit = (playlistId) => (payload) => {
+        if (!payload || typeof payload !== 'object') return;
+        try { onProgress({ ...payload, playlistId }); } catch { /* progress is cosmetic */ }
+        try { options.onProgress?.(payload); } catch { /* progress is cosmetic */ }
+      };
+
+      const task = serial(async () => {
         const playlist = playlistOrThrow(id).playlist;
         if (playlist.type !== 'smart') {
           return {
@@ -119,6 +172,7 @@ function createPlaylistService({ store, engine, provider, scheduler, log = () =>
             errors: ['manual-playlist'], playlistId: playlist.id,
           };
         }
+        if (controller.signal.aborted) return cancelledResult(playlist.id);
         if (options.reason === 'schedule' && typeof store.isDue === 'function') {
           try {
             if (!store.isDue(playlist.id, Date.now())) {
@@ -129,10 +183,107 @@ function createPlaylistService({ store, engine, provider, scheduler, log = () =>
             }
           } catch { /* fall through to generation */ }
         }
-        return engine.generate(playlist.id, {
-          reason: options.reason || 'manual', signal: options.signal,
-        });
+        const report = emit(playlist.id);
+        report({ stage: 'start', reason: options.reason || 'manual' });
+        const signal = combineSignals([options.signal, controller.signal]);
+        try {
+          const result = await engine.generate(playlist.id, {
+            reason: options.reason || 'manual',
+            signal,
+            preferences: preferences(),
+            onProgress: (payload) => report(payload),
+          });
+          report({
+            stage: 'done',
+            result: result?.result || 'unknown',
+            candidates: result?.candidates || 0,
+            matched: result?.matched || 0,
+          });
+          return result;
+        } catch (error) {
+          if (controller.signal.aborted || options.signal?.aborted) {
+            report({ stage: 'done', result: 'cancelled' });
+            return cancelledResult(playlist.id);
+          }
+          report({ stage: 'done', result: 'failed', error: String(error?.code || 'internal') });
+          throw error;
+        }
       });
+      entry.promise = task;
+      const cleanup = () => {
+        if (pending.get(key) === entry) pending.delete(key);
+      };
+      task.then(cleanup, cleanup);
+      return task;
+    },
+    cancel(id) {
+      let cancelled = false;
+      for (const [key, entry] of pending) {
+        if (id !== undefined && id !== null && key !== String(id)) continue;
+        if (entry.controller.signal.aborted) continue;
+        const reason = new Error('playlist-cancelled');
+        reason.code = 'cancelled';
+        entry.controller.abort(reason);
+        cancelled = true;
+      }
+      return cancelled;
+    },
+    isBusy(id) {
+      if (id === undefined || id === null) return pending.size > 0;
+      return pending.has(String(id));
+    },
+    preferences,
+    setNovelty(value) {
+      if (typeof store.setMixNovelty !== 'function') return preferences();
+      return store.setMixNovelty(Math.round(Number(value)));
+    },
+    setMinItems(value) {
+      if (typeof store.setMinItems !== 'function') return preferences();
+      return store.setMinItems(Math.round(Number(value)));
+    },
+    diagnostics() {
+      const playlists = store.list();
+      return {
+        available: true,
+        auto: store.settings().auto,
+        preferences: preferences(),
+        playlists: playlists.map((playlist) => {
+          let detail = null;
+          try { detail = store.get(playlist.id); } catch { detail = null; }
+          const items = Array.isArray(detail?.items) ? detail.items : [];
+          const novelty = { familiar: 0, knownArtist: 0, newArtist: 0, unknown: 0, total: items.length };
+          const providers = {};
+          let playable = 0;
+          for (const item of items) {
+            providers[item.provider || 'unknown'] = (providers[item.provider || 'unknown'] || 0) + 1;
+            if (item.availability === 'playable') playable += 1;
+            const codes = Array.isArray(item.reason?.codes) ? item.reason.codes : [];
+            if (codes.includes('novelty-familiar')) novelty.familiar += 1;
+            else if (codes.includes('novelty-known-artist')) novelty.knownArtist += 1;
+            else if (codes.includes('novelty-new-artist')) novelty.newArtist += 1;
+            else novelty.unknown += 1;
+          }
+          let runs = [];
+          try { runs = typeof store.runs === 'function' ? store.runs(playlist.id, 10) : []; } catch { runs = []; }
+          return {
+            id: playlist.id,
+            systemKey: playlist.systemKey,
+            name: playlist.name,
+            type: playlist.type,
+            status: playlist.status,
+            personalization: playlist.personalization,
+            active: playlist.active,
+            auto: playlist.auto,
+            version: playlist.version,
+            items: items.length,
+            playable,
+            providers,
+            novelty,
+            lastRun: runs[0] || null,
+            runs,
+          };
+        }),
+      };
     },
     addCurrent,
     removeItem(playlistId, target) {
@@ -180,6 +331,7 @@ function createPlaylistService({ store, engine, provider, scheduler, log = () =>
     },
     stop() {
       stopped = true;
+      service.cancel();
       scheduler?.stop();
     },
     async whenIdle() {

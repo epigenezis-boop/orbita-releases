@@ -97,8 +97,10 @@ current queue is never mutated by generation.
 ```js
 ensureSystemPlaylists(definitions)
 settings() -> { auto: boolean }
-setAuto(enabled)
+preferences() -> { mixNovelty: 0..100, minItems: 1..200 }
+setAuto(enabled) / setMixNovelty(n) / setMinItems(n)
 list() -> playlist summaries (current version metadata, no rows)
+runs(playlistId, limit) -> recent generation runs
 get(id) -> { playlist, version, items, overrides, versions }
 version(id, version)
 createManual({name, description})
@@ -153,8 +155,24 @@ version. Never replace a good version with an empty one.
 
 ## Diversity and rules
 
+- Targets: Mix day 50 items, Around favourite 30, New horizons 30, Weekly
+  discoveries 30. The minimum acceptable playable size is `preferences.minItems`
+  (default 10). A new version below `max(minItems, 50% of the previous playable
+  count)` never replaces a good previous version; the first run may be partial.
+- Candidate pool: one recommendation set of 30 is no longer the limit. Up to
+  four bounded `recommend()` calls with diversified seeds/modes feed a shared,
+  deduplicated pool before selection. No unbounded search.
 - Mix day: prefer positive artists/genres, include some recent and some new
-  material, at most 2 tracks per artist, no negative artists/recordings.
+  material, at most 2 tracks per artist, no negative artists/recordings. The
+  local library is a real familiar source (not only an emergency fallback).
+- Novelty: `preferences.mixNovelty` (0–100) is the target share of unfamiliar
+  recordings in Mix day (0 familiar, 50 mixed, 100 new), not randomness. Every
+  selected item carries one `reason.codes` value: `novelty-familiar`,
+  `novelty-known-artist`, `novelty-new-artist` or `novelty-unknown`. If the exact
+  ratio is unreachable, the honest mix is kept; the UI shows the actual ratio.
+  Other playlists keep their own novelty rules.
+- Cross-playlist diversity: current versions of the other system playlists are
+  considered so all four do not become one list in a different order.
 - Around favourite: seed from positive artists; exclude exact explicitly liked
   recordings; do not become a copy of the favourites list.
 - New horizons: exclude familiar artists, recently played recordings and negative
@@ -165,20 +183,26 @@ version. Never replace a good version with an empty one.
 - Pins and exclusions override algorithm output. User order overrides are applied
   after generation and before version commit.
 - Unmatched/review items are stored as unavailable and are not included in the
-  playable queue.
+  playable queue. Rejections are classified (not-found, ambiguous, title,
+  artist, duration, edition, metadata, network) for diagnostics.
 
 ## Provider
 
-`provider.cjs` accepts a `findPlayable(recording, signal)` function returning:
+`createPlaylistProvider({searchZvuk, tracksZvuk, graph, connected, catalogScope,
+matchRecording, cache, concurrency})` resolves Discovery candidates and local
+tracks into sanitized items:
 
 ```js
-{ provider, providerTrackId, providerParentId, confidence, availability, track }
+{ provider, providerTrackId, providerParentId, recordingId, confidence,
+  availability, track }
 ```
 
-or `{ availability:'unavailable'|'review' }`.
 Only `identifier`/`metadata` (or manually confirmed) Zvuk matches are playable.
-No random review choice. The provider adapter uses existing search cache and
-never stores stream URLs.
+No random review choice, no lowered thresholds. Before searching, a previously
+confirmed Zvuk mapping for the recording is reused (via
+`graph.findProviderMappings` and `tracksZvuk`). Search fallback is bounded to a
+few normalized query variants and the existing cache. The provider stores no
+stream URL, token or path.
 
 ## Scheduler
 
@@ -202,6 +226,17 @@ starts playback.
 - `playlist-move-item` (playlistId, from, to)
 - `playlist-set-override` (playlistId, recordingId, action|null)
 - `playlist-toggle-active` (id, enabled)
+- `playlist-cancel` (id)
+- `playlist-novelty-get` / `playlist-novelty-set`
+- `playlist-min-set`
+- `playlists-diagnostics` (settings window only)
+
+`playlist-progress` is pushed to the main window with
+`{playlistId, stage, candidates?, matched?, target?, result?}`. The service
+serializes writes, rejects a second parallel update for the same playlist and
+cancels without touching the current version.
 
 Renderer gets only playlist metadata, track display data, reasons and version
-numbers — no absolute paths, tokens, stream URLs or raw graph rows.
+numbers — no absolute paths, tokens, stream URLs or raw graph rows. Legacy
+playlist snapshots whose `artists` were stored as strings are enriched with
+catalog artist ids at read time; the snapshot itself is never rewritten.

@@ -226,13 +226,23 @@ function sanitizeTrack(track) {
 
   if (Array.isArray(track.artists)) {
     const artists = [];
+    const seen = new Set();
     for (const entry of track.artists.slice(0, 20)) {
-      const name = typeof entry === 'string'
+      const title = typeof entry === 'string'
         ? entry
-        : (isPlainObject(entry) && typeof entry.name === 'string' ? entry.name : null);
+        : (isPlainObject(entry) && typeof (entry.title ?? entry.name) === 'string'
+          ? (entry.title ?? entry.name) : null);
+      if (!title) continue;
+      const name = normalizeTrackScalar(title, 200);
       if (!name) continue;
-      const text = normalizeTrackScalar(name, 200);
-      if (text && !artists.includes(text)) artists.push(text);
+      const rawId = isPlainObject(entry) ? (entry.id ?? entry.mbid) : '';
+      const id = typeof rawId === 'number' && Number.isSafeInteger(rawId) && rawId >= 0
+        ? String(rawId)
+        : typeof rawId === 'string' ? normalizeTrackScalar(rawId, 100) || '' : '';
+      const key = name.toLocaleLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      artists.push({ id, title: name });
     }
     if (artists.length) result.artists = artists;
   }
@@ -603,6 +613,36 @@ function createPlaylistStore(database, options = {}) {
     return { auto: !(row && (row.value === '0' || row.value === 'false')) };
   }
 
+  function readIntegerSetting(key, fallback) {
+    const row = sql('SELECT value FROM playlist_settings WHERE key = ?').get(key);
+    if (!row) return fallback;
+    const value = Number(row.value);
+    return Number.isSafeInteger(value) ? value : fallback;
+  }
+
+  // User-facing quality controls. They live together with `auto` but are
+  // returned separately so the original `settings()` shape stays stable.
+  function preferences() {
+    return {
+      mixNovelty: Math.max(0, Math.min(100, readIntegerSetting('mixNovelty', 50))),
+      minItems: Math.max(1, Math.min(200, readIntegerSetting('minItems', 10))),
+    };
+  }
+
+  function setPreference(key, value) {
+    const limits = { mixNovelty: [0, 100], minItems: [1, 200] };
+    const bounds = limits[key];
+    if (!bounds) throw new TypeError('unknown playlist preference');
+    if (!Number.isSafeInteger(value)) throw new TypeError(key + ' must be an integer');
+    const normalized = Math.max(bounds[0], Math.min(bounds[1], value));
+    runTransaction(() => {
+      sql(`INSERT INTO playlist_settings(key, value, updated_at) VALUES(?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`)
+        .run(key, String(normalized), nowIso());
+    });
+    return preferences();
+  }
+
   function setAuto(enabled) {
     if (typeof enabled !== 'boolean') throw new TypeError('auto setting must be a boolean');
     runTransaction(() => {
@@ -611,6 +651,35 @@ function createPlaylistStore(database, options = {}) {
         .run(enabled ? '1' : '0', nowIso());
     });
     return settings();
+  }
+
+  function setMixNovelty(value) {
+    const current = preferences().mixNovelty;
+    return setPreference('mixNovelty', Number.isSafeInteger(value) ? value : current);
+  }
+
+  function setMinItems(value) {
+    const current = preferences().minItems;
+    return setPreference('minItems', Number.isSafeInteger(value) ? value : current);
+  }
+
+  function runs(playlistId, limit = 20) {
+    const id = toId(playlistId);
+    playlistRow(id);
+    const safeLimit = Math.max(1, Math.min(200, Number.isSafeInteger(limit) ? limit : 20));
+    return sql(`SELECT * FROM generation_run WHERE playlist_id = ?
+      ORDER BY id DESC LIMIT ?`).all(id, safeLimit).map((row) => ({
+      id: Number(row.id),
+      playlistId: Number(row.playlist_id),
+      startedAt: row.started_at,
+      finishedAt: row.finished_at,
+      reason: row.reason,
+      result: row.result,
+      candidates: Number(row.candidates),
+      matched: Number(row.matched),
+      errors: parseJson(row.errors, []),
+      versionId: row.version_id === null || row.version_id === undefined ? null : Number(row.version_id),
+    }));
   }
 
   function list() {
@@ -960,6 +1029,10 @@ function createPlaylistStore(database, options = {}) {
     ensureSystemPlaylists,
     settings,
     setAuto,
+    preferences,
+    setMixNovelty,
+    setMinItems,
+    runs,
     list,
     get,
     version,

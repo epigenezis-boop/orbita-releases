@@ -132,19 +132,20 @@ function findButton(root, label) {
 const moduleSource = fs.readFileSync(path.resolve(__dirname, '../src/playlists-ui.js'), 'utf8');
 
 const ids = [
-  'orbitPanel', 'orbitCards', 'orbitStatus', 'orbitAuto', 'orbitToolbar', 'orbitMeta',
+  'orbitPanel', 'orbitCards', 'orbitStatus', 'orbitAuto', 'orbitToolbar',
+  'orbitProgress', 'orbitProgressList', 'orbitNovelty', 'orbitNoveltyRange',
+  'orbitNoveltyValue', 'orbitNoveltyRatio', 'orbitMenu', 'orbitMenuPanel',
   'orbitEditDialog', 'orbitAddDialog', 'orbitHistoryDialog', 'orbitConfirmDialog',
   'orbitName', 'orbitDescription', 'orbitEditStatus', 'orbitEditSave', 'orbitAddList',
   'orbitAddHint', 'orbitAddTrack', 'orbitHistoryList', 'orbitConfirmText',
-  'orbitNav', 'orbitCreate', 'orbitBack', 'orbitAddCurrent', 'orbitRefresh', 'orbitShuffle',
-  'orbitHistory', 'orbitEdit', 'orbitDelete', 'orbitCurrent', 'orbitEditForm',
+  'orbitNav', 'orbitCreate', 'orbitBack', 'orbitRefresh', 'orbitShuffle', 'orbitEditForm',
   'orbitEditClose', 'orbitEditCancel', 'orbitAddClose', 'orbitAddCancel', 'orbitAddCreate',
-  'orbitHeading', 'orbitLead', 'orbitAutoLabel',
+  'orbitHeading', 'orbitAutoLabel',
   'orbitHistoryClose', 'orbitHistoryDone', 'orbitConfirmCancel', 'orbitConfirmDelete',
   'orbitEditEyebrow', 'orbitEditTitle', 'orbitNameLabel', 'orbitDescriptionLabel',
   'orbitAddEyebrow', 'orbitAddTitle', 'orbitHistoryEyebrow', 'orbitHistoryTitle',
   'orbitConfirmEyebrow', 'orbitConfirmTitle', 'orbitConfirmDelete',
-  'sectionTitle', 'sectionCaption', 'shuffle', 'rows',
+  'sectionTitle', 'sectionCaption', 'shuffle', 'rows', 'trackMenu',
 ];
 
 const elements = new Map();
@@ -183,10 +184,9 @@ const document = {
 };
 
 const clickableIds = new Set([
-  'orbitNav', 'orbitCreate', 'orbitBack', 'orbitAddCurrent', 'orbitRefresh', 'orbitShuffle',
-  'orbitHistory', 'orbitEdit', 'orbitDelete', 'orbitCurrent', 'orbitEditClose', 'orbitEditCancel',
-  'orbitAddClose', 'orbitAddCancel', 'orbitAddCreate', 'orbitHistoryClose', 'orbitHistoryDone',
-  'orbitConfirmCancel', 'orbitConfirmDelete',
+  'orbitNav', 'orbitCreate', 'orbitBack', 'orbitRefresh', 'orbitShuffle',
+  'orbitEditClose', 'orbitEditCancel', 'orbitAddClose', 'orbitAddCancel', 'orbitAddCreate',
+  'orbitHistoryClose', 'orbitHistoryDone', 'orbitConfirmCancel', 'orbitConfirmDelete',
 ]);
 for (const id of ids) {
   const tag = id === 'orbitEditForm' ? 'form'
@@ -194,7 +194,10 @@ for (const id of ids) {
       : id === 'orbitName' ? 'input'
         : id === 'orbitDescription' ? 'textarea'
           : id === 'orbitAuto' ? 'input'
-            : clickableIds.has(id) ? 'button' : 'div';
+            : id === 'orbitNoveltyRange' ? 'input'
+              : id === 'orbitNoveltyValue' ? 'output'
+                : id === 'orbitMenu' ? 'details'
+                  : clickableIds.has(id) ? 'button' : 'div';
   const node = new FakeElement(tag);
   node.id = id;
   elements.set(id, node);
@@ -202,16 +205,37 @@ for (const id of ids) {
 elements.set('music', Object.assign(new FakeElement('section'), { id: 'music' }));
 elements.get('orbitNav').append(Object.assign(new FakeElement('span'), { textContent: 'Моя орбита' }));
 
+function addProgressBox(id) {
+  const box = elements.get(id);
+  box.append(
+    Object.assign(new FakeElement('span'), { className: 'orbitProgressText' }),
+    Object.assign(new FakeElement('button'), { className: 'orbitProgressCancel' }),
+  );
+  return box;
+}
+addProgressBox('orbitProgress');
+addProgressBox('orbitProgressList');
+elements.get('orbitMenu').append(
+  new FakeElement('summary'),
+  elements.get('orbitMenuPanel'),
+);
+
 const trackA = { id: 't1', title: 'Alpha', artist: 'Artist A', artists: [], album: 'Album A', albumId: 'a1', duration: 101, source: 'zvuk', cover: '' };
 const trackB = { id: 't2', title: 'Beta', artist: 'Artist B', artists: [], album: 'Album B', albumId: 'b1', duration: 102, source: 'zvuk', cover: '' };
 const trackC = { id: 't3', title: 'Gamma', artist: 'Artist C', artists: [], album: 'Album C', albumId: 'c1', duration: 103, source: 'zvuk', cover: '' };
 const trackD = { id: 't4', title: 'Delta', artist: 'Artist D', artists: [], album: 'Album D', albumId: 'd1', duration: 104, source: 'zvuk', cover: '' };
+const legacyTrack = { id: 't5', title: 'Legacy', artists: ['One', 'Two'], album: '', albumId: '', duration: 105, source: 'zvuk', cover: '' };
 
 let auto = true;
 let nextPlaylistId = 20;
+let novelty = 40;
+const noveltySets = [];
+const cancelCalls = [];
+const progressHandlers = [];
+const playlistsUpdatedHandlers = [];
 const playlists = [
   {
-    id: 10, systemKey: 'mix_day', name: 'Микс дня', description: '', type: 'smart', category: 'daily',
+    id: 10, systemKey: 'mix_day', name: 'Микс дня', description: 'Сбалансированный микс знакомого и нового', type: 'smart', category: 'daily',
     active: true, auto: true, personalization: 'insufficient-profile', status: 'ready', currentVersion: 5,
     version: { version: 5, createdAt: '2026-11-20T10:00:00Z', itemCount: 3, status: 'ready', source: 'scheduler' },
     cover: '',
@@ -244,9 +268,17 @@ function detail(id, version) {
     items: previous
       ? [{ id: 900, recordingId: 9, provider: 'zvuk', position: 0, source: 'scheduler', reason: ['seed'], confidence: 'identifier', availability: 'playable', track: trackC }]
       : [
-        { id: 101, recordingId: 1, provider: 'zvuk', position: 0, source: 'engine', reason: ['genre_affinity', 'recent'], confidence: 'metadata', availability: 'playable', track: trackA },
+        {
+          id: 101, recordingId: 1, provider: 'zvuk', position: 0, source: 'engine',
+          reason: playlist.type === 'smart' ? ['taste-genre', 'novelty-familiar'] : ['genre_affinity', 'recent'],
+          confidence: 'metadata', availability: 'playable', track: trackA,
+        },
         { id: 102, recordingId: 2, provider: 'zvuk', position: 1, source: 'engine', reason: ['match'], confidence: '', availability: 'unavailable', track: null },
-        { id: 103, recordingId: 3, provider: 'zvuk', position: 2, source: 'engine', reason: ['artist_positive'], confidence: 'identifier', availability: 'playable', track: trackB },
+        {
+          id: 103, recordingId: 3, provider: 'zvuk', position: 2, source: 'engine',
+          reason: playlist.type === 'smart' ? ['taste-artist', 'novelty-new-artist'] : ['artist_positive'],
+          confidence: 'identifier', availability: 'playable', track: trackB,
+        },
       ],
     versions: previous
       ? [{ version: 4, createdAt: '2026-11-10T10:00:00Z', itemCount: 2, status: 'ready' }]
@@ -265,7 +297,7 @@ function detail(id, version) {
 }
 
 const fixtures = {
-  'playlists-list': () => ({ auto, playlists }),
+  'playlists-list': () => ({ auto, preferences: { mixNovelty: novelty, minItems: 10 }, playlists }),
   'playlist-get': (id) => detail(id),
   'playlist-version': (id, version) => detail(id, version),
   'playlist-create': (data) => {
@@ -289,6 +321,13 @@ const fixtures = {
     return true;
   },
   'playlist-update': () => true,
+  'playlist-cancel': (id) => { cancelCalls.push(id); return true; },
+  'playlist-novelty-get': () => ({ mixNovelty: novelty, minItems: 10 }),
+  'playlist-novelty-set': (value) => {
+    novelty = value;
+    noveltySets.push(value);
+    return { mixNovelty: novelty, minItems: 10 };
+  },
   'playlist-toggle-active': (id, enabled) => {
     const playlist = playlistById(id);
     if (playlist) playlist.active = enabled;
@@ -309,6 +348,8 @@ const windowObject = {
       if (!handler) throw new Error('Unknown operation: ' + args[0]);
       return { ok: true, value: await handler(...args.slice(1)) };
     },
+    onPlaylistProgress(handler) { progressHandlers.push(handler); return () => {}; },
+    onPlaylistsUpdated(handler) { playlistsUpdatedHandlers.push(handler); return () => {}; },
   },
   addEventListener(type, handler) { (windowListeners[type] ||= []).push(handler); },
 };
@@ -374,6 +415,8 @@ function resetPlayback() {
   played.length = 0;
 }
 
+const cardByName = (name) => elements.get('orbitCards').children.find((node) => textOf(node).includes(name));
+
 test('module exposes the Classic integration surface', () => {
   assert.ok(orbit);
   assert.equal(typeof orbit.show, 'function');
@@ -382,9 +425,10 @@ test('module exposes the Classic integration surface', () => {
   assert.equal(typeof orbit.appendTrackMenu, 'function');
   assert.ok(Array.isArray(orbit.visibleTracks));
   assert.equal(elements.get('orbitNav').querySelector('span').textContent, 'Моя орбита');
+  assert.equal(typeof progressHandlers[0], 'function');
 });
 
-test('cards render metadata, badges and auto update', async () => {
+test('cards show only musical metadata and no badges or lead copy', async () => {
   elements.get('orbitNav').click();
   await settle();
   assert.equal(elements.get('orbitPanel').hidden, false);
@@ -394,27 +438,41 @@ test('cards render metadata, badges and auto update', async () => {
   const cardsText = textOf(elements.get('orbitCards'));
   assert.match(cardsText, /Микс дня/);
   assert.match(cardsText, /Мой список/);
-  assert.match(cardsText, /Недостаточно данных профиля/);
-  assert.match(cardsText, /Ручной/);
-  assert.match(cardsText, /Умный/);
+  assert.match(cardsText, /3 треков/);
+  assert.match(cardsText, /Сбалансированный микс знакомого и нового/);
+  assert.doesNotMatch(cardsText, /Умный|Ручной ·|Готова|Недостаточно данных профиля|Версия|в\. 5|ПОДБОРКИ/);
+  assert.doesNotMatch(cardsText, /Ручные и умные подборки/);
+  for (const card of elements.get('orbitCards').children) {
+    assert.equal(card.classList.contains('orbitBadges'), false);
+    assert.equal(card.querySelectorAll('.orbitBadge').length, 0);
+    assert.equal(card.querySelectorAll('.orbitCardActions').length, 1);
+    assert.equal(card.querySelector('.orbitCardActions').children.length, 3);
+    assert.equal(findButton(card, 'Открыть'), null);
+  }
   assert.equal(elements.get('orbitAuto').checked, true);
   assert.equal(elements.get('orbitAuto').disabled, false);
 });
 
-test('opening a playlist shows only playable rows and preserves order', async () => {
-  const card = elements.get('orbitCards').children.find((node) => textOf(node).includes('Мой список'));
-  findButton(card, 'Открыть').click();
+test('the whole card opens a playlist and shows only playable rows', async () => {
+  cardByName('Мой список').click();
   await settle();
   assert.equal(elements.get('orbitPanel').hidden, true);
   assert.equal(elements.get('music').hidden, false);
   assert.equal(elements.get('orbitToolbar').hidden, false);
   assert.equal(elements.get('sectionTitle').textContent, 'Мой список');
+  assert.equal(elements.get('sectionCaption').textContent, '');
   assert.equal(orbit.visibleTracks.length, 2);
   assert.deepEqual([...orbit.visibleTracks].map((track) => track.id).join(','), 't1,t2');
   assert.deepEqual([...context.visible].map((track) => track.id).join(','), 't1,t2');
   assert.match(orbit.visibleTracks[0].reasonText, /Жанровая|Недавняя/);
-  assert.equal(elements.get('orbitAddCurrent').hidden, false);
   assert.equal(elements.get('orbitRefresh').hidden, true);
+  assert.equal(elements.get('orbitShuffle').hidden, false);
+  const menuText = textOf(elements.get('orbitMenuPanel'));
+  assert.match(menuText, /Текущий трек/);
+  assert.match(menuText, /Переименовать/);
+  assert.match(menuText, /Удалить/);
+  assert.match(menuText, /История/);
+  assert.doesNotMatch(menuText, /Умный|Версия|Готова/);
 });
 
 test('play, row click and shuffle route the existing queue', () => {
@@ -452,10 +510,14 @@ test('add to queue appends without interrupting playback', async () => {
   assert.equal(played.length, 0);
 });
 
-test('track menu offers "В мою орбиту" and adds the selected track', async () => {
+test('track menu offers "В мою орбиту" and moves the reason into the menu', async () => {
   const actions = [];
   const action = (label, run, disabled = false) => actions.push({ label, run, disabled });
-  orbit.appendTrackMenu({ ...trackA }, 0, action);
+  orbit.appendTrackMenu({ ...trackA, reasonText: 'Жанровая близость · Недавняя музыка' }, 0, action);
+  const reason = actions.find((item) => item.label.startsWith('Почему этот трек:'));
+  assert.ok(reason);
+  assert.equal(reason.disabled, true);
+  assert.match(reason.label, /Жанровая близость/);
   const entry = actions.find((item) => item.label === 'В мою орбиту');
   assert.ok(entry);
   entry.run();
@@ -471,6 +533,16 @@ test('track menu offers "В мою орбиту" and adds the selected track', a
   assert.equal(add[2].id, 't1');
 });
 
+test('legacy string artists render as plain names in the add dialog', async () => {
+  const actions = [];
+  orbit.appendTrackMenu(legacyTrack, 0, (label, run, disabled = false) => actions.push({ label, run, disabled }));
+  actions.find((item) => item.label === 'В мою орбиту').run();
+  await settle();
+  assert.equal(elements.get('orbitAddDialog').open, true);
+  assert.equal(textOf(elements.get('orbitAddTrack')), 'Legacy — One, Two');
+  elements.get('orbitAddCancel').click();
+});
+
 test('manual create and remove keep the active queue untouched', async () => {
   elements.get('orbitCreate').click();
   assert.equal(elements.get('orbitEditDialog').open, true);
@@ -483,8 +555,7 @@ test('manual create and remove keep the active queue untouched', async () => {
   assert.equal(create[1].name, 'Новая орбита');
   assert.equal(create[1].description, 'Описание');
 
-  const card = elements.get('orbitCards').children.find((node) => textOf(node).includes('Мой список'));
-  findButton(card, 'Открыть').click();
+  cardByName('Мой список').click();
   await settle();
   context.queue = [{ id: 'keep' }];
   context.index = 0;
@@ -503,11 +574,12 @@ test('manual create and remove keep the active queue untouched', async () => {
   assert.equal(played.length, 0);
 });
 
-test('history opens a previous version read-only', async () => {
-  const card = elements.get('orbitCards').children.find((node) => textOf(node).includes('Микс дня'));
-  findButton(card, 'Открыть').click();
+test('history lives in the context menu and opens a previous version read-only', async () => {
+  elements.get('orbitNav').click();
   await settle();
-  elements.get('orbitHistory').click();
+  cardByName('Микс дня').click();
+  await settle();
+  findButton(elements.get('orbitMenuPanel'), 'История').click();
   await settle();
   assert.equal(elements.get('orbitHistoryDialog').open, true);
   const rows = elements.get('orbitHistoryList').children;
@@ -515,10 +587,14 @@ test('history opens a previous version read-only', async () => {
   assert.ok(prior);
   findButton(prior, 'Открыть').click();
   await settle();
-  assert.equal(elements.get('orbitCurrent').hidden, false);
-  assert.equal(elements.get('orbitAddCurrent').hidden, true);
   assert.equal(elements.get('orbitRefresh').hidden, true);
+  assert.match(elements.get('sectionCaption').textContent, /Старая версия/);
+  assert.match(textOf(elements.get('orbitMenuPanel')), /К текущей версии/);
   assert.deepEqual([...orbit.visibleTracks].map((track) => track.id).join(','), 't3');
+  findButton(elements.get('orbitMenuPanel'), 'К текущей версии').click();
+  await settle();
+  assert.equal(elements.get('sectionCaption').textContent, '');
+  assert.deepEqual([...orbit.visibleTracks].map((track) => track.id).join(','), 't1,t2');
 });
 
 test('auto toggle calls playlist-auto-set', async () => {
@@ -539,18 +615,90 @@ test('language switch repaints navigation and cards', async () => {
   for (const handler of windowListeners['orbita-language'] || []) handler();
   assert.equal(elements.get('orbitNav').querySelector('span').textContent, 'My Orbit');
   assert.equal(elements.get('orbitHeading').textContent, 'My Orbit');
+  assert.equal(elements.get('orbitAutoLabel').textContent, 'Auto update');
   const cardsText = textOf(elements.get('orbitCards'));
-  assert.match(cardsText, /Smart/);
-  assert.match(cardsText, /Manual/);
-  assert.match(cardsText, /Insufficient profile data/);
+  assert.match(cardsText, /3 tracks/);
+  assert.doesNotMatch(cardsText, /Умный|Ручной ·|Smart|Manual/);
+  i18n.language = 'ru';
+  for (const handler of windowListeners['orbita-language'] || []) handler();
+  assert.equal(elements.get('orbitHeading').textContent, 'Моя орбита');
+});
+
+test('generation progress is compact, cancellable and never parallel', async () => {
+  elements.get('orbitNav').click();
+  await settle();
+  const before = calls.filter((call) => call[0] === 'playlist-update').length;
+  progressHandlers[0]({ stage: 'select', playlistId: 10, candidates: 12, target: 50 });
+  assert.equal(elements.get('orbitProgress').hidden, false);
+  assert.match(textOf(elements.get('orbitProgress')), /Микс дня · Отбираю треки/);
+  const refreshAction = cardByName('Микс дня').querySelector('.orbitMenuRefresh');
+  assert.equal(refreshAction.disabled, true);
+  refreshAction.click();
+  await settle();
+  assert.equal(calls.filter((call) => call[0] === 'playlist-update').length, before);
+
+  findButton(elements.get('orbitProgress'), 'Отмена').click();
+  await settle();
+  assert.deepEqual(cancelCalls, [10]);
+
+  progressHandlers[0]({ stage: 'done', playlistId: 10, result: 'cancelled' });
+  assert.equal(elements.get('orbitProgress').hidden, true);
+  assert.match(notices.at(-1)[0], /отменено/i);
+
+  progressHandlers[0]({ stage: 'pool', playlistId: 10, candidates: 8 });
+  assert.equal(elements.get('orbitProgress').hidden, false);
+  progressHandlers[0]({ stage: 'done', playlistId: 10, result: 'failed' });
+  assert.equal(elements.get('orbitProgress').hidden, true);
+  assert.match(notices.at(-1)[0], /Не удалось обновить/);
+  assert.doesNotMatch(notices.at(-1)[0], /обновлена/);
+
+  const listsBefore = calls.filter((call) => call[0] === 'playlists-list').length;
+  progressHandlers[0]({ stage: 'commit', playlistId: 10, matched: 40 });
+  assert.match(textOf(elements.get('orbitProgress')), /Сохраняю версию/);
+  progressHandlers[0]({ stage: 'done', playlistId: 10, result: 'updated' });
+  await settle();
+  assert.equal(elements.get('orbitProgress').hidden, true);
+  assert.ok(calls.filter((call) => call[0] === 'playlists-list').length > listsBefore);
+});
+
+test('mix_day novelty slider shows the target and the real familiar ratio', async () => {
+  cardByName('Микс дня').click();
+  await settle();
+  assert.equal(elements.get('orbitNovelty').hidden, false);
+  assert.equal(elements.get('orbitNoveltyRange').value, '40');
+  assert.equal(textOf(elements.get('orbitNoveltyValue')), '40');
+  assert.equal(textOf(elements.get('orbitNoveltyRatio')), 'знакомое 50% · новое 50%');
+
+  const actions = [];
+  orbit.appendTrackMenu(orbit.visibleTracks[0], 0, (label, run, disabled = false) => actions.push({ label, run, disabled }));
+  const reason = actions.find((item) => item.label.startsWith('Почему этот трек:'));
+  assert.ok(reason);
+  assert.equal(reason.disabled, true);
+  assert.match(reason.label, /Близость по жанру/);
+  assert.match(reason.label, /Знакомая запись/);
+  assert.doesNotMatch(reason.label, /taste-|novelty-|genre_affinity/);
+
+  context.queue = [{ id: 'keep' }];
+  context.index = 0;
+  const range = elements.get('orbitNoveltyRange');
+  range.value = '70';
+  range.dispatch('input');
+  assert.equal(textOf(elements.get('orbitNoveltyValue')), '70');
+  range.dispatch('change');
+  await settle();
+  assert.deepEqual(noveltySets, [70]);
+  assert.equal(novelty, 70);
+  assert.deepEqual(context.queue.map((track) => track.id).join(','), 'keep');
+  assert.equal(context.index, 0);
+
+  elements.get('orbitNav').click();
+  await settle();
+  cardByName('Мой список').click();
+  await settle();
+  assert.equal(elements.get('orbitNovelty').hidden, true);
 });
 
 test('returning from an artist or album restores the open playlist', async () => {
-  elements.get('orbitNav').click();
-  await settle();
-  const card = elements.get('orbitCards').children.find((node) => textOf(node).includes('Мой список'));
-  findButton(card, 'Open').click();
-  await settle();
   assert.equal(elements.get('orbitToolbar').hidden, false);
   context.view = 'artist';
   for (const handler of documentListeners.click || []) handler({ target: new FakeElement('button') });
@@ -580,12 +728,17 @@ test('source keeps native markup hooks and avoids forbidden integrations', () =>
   assert.match(html, /<button id="discoveryNav"[\s\S]*?<button id="orbitNav"/);
   assert.match(html, /href="playlists\.css"/);
   assert.match(html, /<script src="discovery-ui\.js"><\/script><script src="playlists-ui\.js"><\/script>/);
+  assert.match(html, /id="orbitNoveltyRange"/);
+  assert.match(html, /id="orbitProgressList"/);
+  assert.match(html, /id="orbitMenu"/);
+  assert.doesNotMatch(html, /orbitEyebrow|orbitLead|Ручные и умные подборки/);
   assert.match(renderer, /next==='orbit'\?'orbitNav'/);
   assert.match(renderer, /view==='orbit'\)\{window\.OrbitPlaylists\?\.playAt\(i\)/);
   assert.match(renderer, /window\.OrbitPlaylists\?\.appendTrackMenu\(t,i,action\)/);
   assert.match(renderer, /view==='orbit'\?window\.OrbitPlaylists\?\.playAll\(\)/);
   assert.doesNotMatch(moduleSource, /window\.prompt/);
   assert.doesNotMatch(moduleSource, /ryoku/i);
+  assert.doesNotMatch(moduleSource, /row\.title/);
   assert.equal(notices.every(([, kind]) => typeof kind === 'string'), true);
   assert.equal(renderCalls > 0, true);
   assert.equal(updateQueueCalls > 0, true);
