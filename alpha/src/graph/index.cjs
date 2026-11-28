@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { openGraphDatabase } = require('./database.cjs');
 const { GraphRepository } = require('./repository.cjs');
+const { loadTasteData, loadTasteRevision } = require('../taste/store.cjs');
 
 const DAY = 24 * 60 * 60_000;
 const MAX_PAYLOAD = 2 * 1024 * 1024;
@@ -252,6 +253,24 @@ function openMusicGraph({ profileDir, legacyFeedbackFile, diagnostics, file }) {
     rememberArtists(artists) {
       return guard(() => repository.rememberArtists(artists), 0);
     },
+    syncLocalLibrary(items) {
+      // Called after a local-library load/add/remove. Never throws into playback.
+      return guard(() => repository.syncLocalLibrary(items),
+        { added: 0, updated: 0, removed: 0, unchanged: 0, linked: 0 });
+    },
+    tasteData(options) {
+      if (!available) return emptyTasteData();
+      try { return loadTasteData(database, options); }
+      catch (cause) {
+        log('taste-data-failed', { code: cause.code || 'internal' });
+        return emptyTasteData();
+      }
+    },
+    tasteRevision() {
+      if (!available) return '0';
+      try { return loadTasteRevision(database); }
+      catch { return '0'; }
+    },
     recordReport(report, seedArtists) {
       if (!available) return { stored: false, error: 'graph-unavailable' };
       try { return repository.recordReport(report, seedArtists); }
@@ -312,12 +331,26 @@ function openMusicGraph({ profileDir, legacyFeedbackFile, diagnostics, file }) {
 function emptyCounts() {
   return {
     artists: 0, recordings: 0, releaseGroups: 0, releases: 0, releaseTracks: 0,
-    tags: 0, relations: 0, mappings: 0, ratings: 0, events: 0,
+    tags: 0, relations: 0, mappings: 0, ratings: 0, events: 0, localTracks: 0,
   };
 }
 
 function emptyCache() {
   return { hits: 0, misses: 0, writes: 0, evictions: 0, entries: 0, providers: {} };
+}
+
+function emptyTasteData() {
+  return {
+    events: [], ratings: [], recordings: [], artists: [], recordingArtists: [],
+    recordingTags: [], artistTags: [],
+    counts: {
+      events: 0, loadedEvents: 0, ratings: 0, recordings: 0, artists: 0, tags: 0,
+      localTracks: 0, linkedEvents: 0, unlinkedEvents: 0, localEvents: 0, zvukEvents: 0,
+      byType: {}, ratingsByValue: { like: 0, dislike: 0 }, firstEventAt: null, lastEventAt: null,
+    },
+    lastUpdated: null,
+    generatedAt: new Date().toISOString(),
+  };
 }
 
 module.exports = { openMusicGraph };

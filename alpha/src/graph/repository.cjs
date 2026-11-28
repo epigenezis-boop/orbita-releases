@@ -1,10 +1,12 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const { mbid, text } = require('../discovery/model.cjs');
 
 const CONFIDENCE_RANK = { '': 0, reported: 1, tagged: 1, metadata: 2, identifier: 3, confirmed: 4 };
 const CONFIDENCE = new Set(Object.keys(CONFIDENCE_RANK));
 const MAX_DETAIL = 4000;
+const LOCAL_ID = /^local-[\w-]+$/;
 
 function normalizeKey(value) {
   return text(value).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
@@ -83,6 +85,12 @@ class GraphRepository {
         this.sql('UPDATE artist SET mbid = ?, updated_at = ? WHERE id = ?').run(id, at, row.id);
       }
     }
+    if (!row && !id) {
+      // Local metadata has only a name. Reuse an existing artist only when the
+      // name is unique; namesakes stay separate rather than being merged blindly.
+      const candidates = this.sql('SELECT id FROM artist WHERE name_key = ? LIMIT 2').all(nameKey);
+      if (candidates.length === 1) row = candidates[0];
+    }
     if (row) {
       this.sql(`UPDATE artist SET name = ?, name_key = ?, disambiguation = ?,
         country = COALESCE(NULLIF(?, ''), country), area = COALESCE(NULLIF(?, ''), area),
@@ -101,6 +109,7 @@ class GraphRepository {
 
   upsertRecording(value) {
     const id = mbid(value?.mbid || value?.id);
+    const sourceKey = text(value?.sourceKey);
     const title = text(value?.title) || id;
     if (!title) return null;
     const titleKey = normalizeKey(title);
@@ -108,21 +117,34 @@ class GraphRepository {
     const duration = integer(value?.durationMs ?? value?.duration_ms, 1);
     const at = this.now();
     let row = id ? this.sql('SELECT id FROM recording WHERE mbid = ?').get(id) : null;
-    if (!row) {
-      row = this.sql('SELECT id FROM recording WHERE mbid IS NULL AND title_key = ? AND disambiguation = ?')
-        .get(titleKey, disambiguation);
+    if (!row && sourceKey) {
+      row = this.sql('SELECT id FROM recording WHERE source_key = ?').get(sourceKey);
+      if (row && id) this.sql('UPDATE recording SET mbid = ?, updated_at = ? WHERE id = ?').run(id, at, row.id);
+    }
+    if (!row && !sourceKey) {
+      // Discovery/metadata rows keep the legacy local identity. Rows owned by a
+      // local library file have their own source_key and are never merged by title.
+      row = this.sql(`SELECT id FROM recording WHERE mbid IS NULL AND source_key IS NULL
+        AND title_key = ? AND disambiguation = ?`).get(titleKey, disambiguation);
       if (row && id) this.sql('UPDATE recording SET mbid = ?, updated_at = ? WHERE id = ?').run(id, at, row.id);
     }
     let rowId;
     if (row) {
       rowId = row.id;
-      this.sql(`UPDATE recording SET title = ?, title_key = ?, disambiguation = ?,
-        duration_ms = COALESCE(?, duration_ms), updated_at = ? WHERE id = ?`)
-        .run(title, titleKey, disambiguation, duration, at, rowId);
+      if (sourceKey) {
+        // File metadata is authoritative: a cleared duration must clear the row too.
+        this.sql(`UPDATE recording SET title = ?, title_key = ?, disambiguation = ?,
+          duration_ms = ?, source_key = COALESCE(source_key, ?), updated_at = ? WHERE id = ?`)
+          .run(title, titleKey, disambiguation, duration, sourceKey, at, rowId);
+      } else {
+        this.sql(`UPDATE recording SET title = ?, title_key = ?, disambiguation = ?,
+          duration_ms = COALESCE(?, duration_ms), updated_at = ? WHERE id = ?`)
+          .run(title, titleKey, disambiguation, duration, at, rowId);
+      }
     } else {
-      const result = this.sql(`INSERT INTO recording(mbid, title, title_key, disambiguation, duration_ms,
-        created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, title, titleKey, disambiguation, duration, at, at);
+      const result = this.sql(`INSERT INTO recording(mbid, source_key, title, title_key, disambiguation,
+        duration_ms, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, sourceKey || null, title, titleKey, disambiguation, duration, at, at);
       rowId = Number(result.lastInsertRowid);
     }
     for (const code of Array.isArray(value?.isrcs) ? value.isrcs : []) {
@@ -324,6 +346,16 @@ class GraphRepository {
       this.sql(`UPDATE user_event SET recording_id = ?, entity_id = ?
         WHERE provider = ? AND provider_track_id = ?`)
         .run(storedEntityId, storedEntityId, provider, providerId);
+      const favorite = this.sql(`SELECT type FROM user_event
+        WHERE provider = ? AND provider_track_id = ?
+          AND type IN ('favorite_add', 'favorite_remove')
+        ORDER BY id DESC LIMIT 1`).get(provider, providerId);
+      if (favorite?.type === 'favorite_add') {
+        // A favourite cast before the catalog mapping existed must not lose its
+        // explicit rating when the mapping is finally known.
+        this.sql(`INSERT OR IGNORE INTO rating(entity_type, entity_id, source, value, created_at, updated_at)
+          VALUES('recording', ?, 'player', 1, ?, ?)`).run(storedEntityId, at, at);
+      }
     }
     return id;
   }
@@ -374,6 +406,105 @@ class GraphRepository {
       if (stored) this.touch();
     });
     return stored;
+  }
+
+  // Links the local library catalogue to the graph. Identity is the stable local
+  // id: titles are not used to merge files, and no file path reaches the graph.
+  // `linked` counts local -> recording mappings that were created or corrected.
+  syncLocalLibrary(items) {
+    const result = { added: 0, updated: 0, removed: 0, unchanged: 0, linked: 0 };
+    if (!Array.isArray(items)) return result;
+
+    // A malformed entry must not cause an existing local row to be deleted:
+    // absence is decided by a syntactically valid local id, not by valid metadata.
+    const supplied = new Set();
+    const desired = new Map();
+    for (const entry of items) {
+      const rawId = typeof entry?.id === 'string' ? entry.id : '';
+      if (LOCAL_ID.test(rawId)) supplied.add(rawId);
+      const item = localMetadata(entry);
+      if (item) desired.set(item.id, item);
+    }
+    // An intentional empty snapshot clears the catalogue. A non-empty snapshot
+    // with no usable local id is treated as malformed input, never mass deletion.
+    const prune = items.length === 0 || supplied.size > 0;
+
+    this.database.transaction(() => {
+      const at = this.now();
+      const current = new Map();
+      for (const row of this.sql('SELECT local_id, recording_id, metadata_hash FROM local_track').all()) {
+        current.set(row.local_id, row);
+      }
+
+      for (const item of desired.values()) {
+        const existing = current.get(item.id);
+        if (existing && existing.metadata_hash === item.metadataHash) {
+          // Everything is already linked; re-syncing identical metadata writes nothing.
+          result.unchanged++;
+          continue;
+        }
+        const recordingId = this.upsertRecording({
+          sourceKey: 'local:' + item.id,
+          title: item.title,
+          durationMs: item.durationMs,
+        });
+        if (!recordingId) continue;
+        const artistId = item.artist ? this.upsertArtist({ name: item.artist }) : null;
+
+        const mappingBefore = this.findMapping('recording', 'local', item.id);
+        const mappingId = this.mapProvider({
+          entityType: 'recording', entityId: recordingId, provider: 'local',
+          providerId: item.id, parentId: '', basis: 'file-metadata',
+          confidence: 'metadata', evidenceKey: 'local:' + item.id, force: true,
+        });
+        if (mappingId && (!mappingBefore || mappingBefore.entity_id !== recordingId)) result.linked++;
+
+        // An artist change must replace the old file-metadata credit, not add one.
+        this.sql(`DELETE FROM relation WHERE subject_type = 'artist'
+          AND object_type = 'recording' AND object_id = ? AND predicate = 'performed'
+          AND source = 'local-library' AND subject_id IS NOT ?`).run(recordingId, artistId);
+        if (artistId) {
+          this.link({
+            subjectType: 'artist', subjectId: artistId, predicate: 'performed',
+            objectType: 'recording', objectId: recordingId, source: 'local-library',
+            basis: 'file-metadata', confidence: 'metadata',
+            evidenceKey: 'local:' + item.id,
+          });
+        }
+
+        if (existing) {
+          this.sql(`UPDATE local_track SET recording_id = ?, artist_id = ?, title = ?, artist = ?,
+            album = ?, duration_ms = ?, format = ?, metadata_hash = ?, updated_at = ?
+            WHERE local_id = ?`).run(recordingId, artistId, item.title, item.artist, item.album,
+            item.durationMs, item.format, item.metadataHash, at, item.id);
+          result.updated++;
+        } else {
+          this.sql(`INSERT INTO local_track(local_id, recording_id, artist_id, title, artist, album,
+            duration_ms, format, metadata_hash, created_at, updated_at)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(item.id, recordingId, artistId,
+            item.title, item.artist, item.album, item.durationMs, item.format, item.metadataHash,
+            at, at);
+          result.added++;
+        }
+      }
+
+      // Library removal only drops catalogue links. The recording, its ratings
+      // and user events stay, so listening history survives a removed file.
+      if (prune) {
+        for (const row of current.values()) {
+          if (supplied.has(row.local_id)) continue;
+          this.sql('DELETE FROM local_track WHERE local_id = ?').run(row.local_id);
+          this.sql(`DELETE FROM provider_mapping WHERE entity_type = 'recording'
+            AND provider = 'local' AND provider_id = ?`).run(row.local_id);
+          this.sql(`DELETE FROM relation WHERE source = 'local-library'
+            AND object_type = 'recording' AND object_id = ?`).run(row.recording_id);
+          result.removed++;
+        }
+      }
+
+      if (result.added || result.updated || result.removed) this.touch();
+    });
+    return result;
   }
 
   recordReport(report, seedArtists = []) {
@@ -527,6 +658,12 @@ class GraphRepository {
         stored = this.rate({ entityType: 'recording', entityId: recordingId, source: 'discovery', value: 0 });
         this.rate({ entityType: 'recording', entityId: recordingId, source: 'discovery-legacy', value: 0 });
       }
+      const eventType = vote === 'like' ? 'like' : vote === 'dislike' ? 'dislike' : 'unlike';
+      this.event({
+        type: eventType, entityType: 'recording', entityId: recordingId, recordingId,
+        provider: 'discovery', providerTrackId: id, detail: { via: 'discovery' },
+        dedupeKey: `vote:${id}:${eventType}:${Math.floor(Date.now() / 60_000)}`,
+      });
       this.touch();
     });
     return stored;
@@ -577,7 +714,7 @@ class GraphRepository {
     this.database.transaction(() => {
       const mapping = this.findMapping('recording', provider, String(track.id));
       stored = Boolean(this.event({
-        type: liked ? 'like' : 'unlike', entityType: 'recording', entityId: mapping?.entity_id,
+        type: liked ? 'favorite_add' : 'favorite_remove', entityType: 'recording', entityId: mapping?.entity_id,
         recordingId: mapping?.entity_id, provider, providerTrackId: String(track.id),
         detail: { title: text(track.title), artist: text(track.artist), via: 'favorite' },
         dedupeKey: `favorite:${provider}:${track.id}:${liked ? 1 : 0}:${Math.floor(Date.now() / 1000)}`,
@@ -623,6 +760,7 @@ class GraphRepository {
       mappings: one('SELECT COUNT(*) AS count FROM provider_mapping'),
       ratings: one('SELECT COUNT(*) AS count FROM rating'),
       events: one('SELECT COUNT(*) AS count FROM user_event'),
+      localTracks: one('SELECT COUNT(*) AS count FROM local_track'),
     };
   }
 
@@ -633,6 +771,33 @@ class GraphRepository {
       return this.lastSeenAt;
     }
   }
+}
+
+// Metadata accepted from the local library. Paths, file names and cover URLs
+// are intentionally ignored: only stable ids and musical metadata are stored.
+function localMetadata(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const id = typeof value.id === 'string' ? value.id : '';
+  if (!LOCAL_ID.test(id)) return null;
+  if (typeof value.title !== 'string') return null;
+  const title = text(value.title);
+  if (!title) return null;
+  if (value.artist !== undefined && value.artist !== null && typeof value.artist !== 'string') return null;
+  if (value.album !== undefined && value.album !== null && typeof value.album !== 'string') return null;
+  const artist = text(value.artist);
+  const album = text(value.album);
+  const format = text(value.format).toUpperCase();
+  const rawDuration = value.duration ?? value.durationSeconds;
+  let durationMs = null;
+  if (rawDuration !== undefined && rawDuration !== null && rawDuration !== '') {
+    const seconds = Number(rawDuration);
+    if (!Number.isFinite(seconds) || seconds < 0) return null;
+    if (seconds > 0) durationMs = Math.max(1, Math.round(seconds * 1000));
+  }
+  const metadataHash = crypto.createHash('sha256')
+    .update([title, artist, album, String(durationMs ?? 0), format].join('\u0000'))
+    .digest('hex');
+  return { id, title, artist, album, durationMs, format, metadataHash };
 }
 
 function arrayOfTags(metadata) {

@@ -22,7 +22,7 @@ added.
 `%APPDATA%\orbita-player-alpha\music-graph.sqlite` (the isolated Alpha profile).
 The stable profile `%APPDATA%\volna-player` is never touched.
 
-## Schema v2
+## Schema v3
 
 Timestamps are ISO-8601 UTC strings. Internal entity identifiers are SQLite
 `INTEGER PRIMARY KEY` values and remain stable. MBIDs are optional (`UNIQUE`
@@ -46,12 +46,24 @@ CREATE UNIQUE INDEX artist_local_identity ON artist(name_key, disambiguation)
 recording(
   id INTEGER PRIMARY KEY, mbid TEXT UNIQUE, title TEXT NOT NULL,
   title_key TEXT NOT NULL, disambiguation TEXT NOT NULL DEFAULT '',
-  duration_ms INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  duration_ms INTEGER, source_key TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   CHECK (mbid IS NULL OR length(mbid) = 36),
   CHECK (duration_ms IS NULL OR duration_ms > 0)
 );
 CREATE UNIQUE INDEX recording_local_identity ON recording(title_key, disambiguation)
-  WHERE mbid IS NULL;
+  WHERE mbid IS NULL AND source_key IS NULL;
+CREATE UNIQUE INDEX recording_source_key ON recording(source_key)
+  WHERE source_key IS NOT NULL;
+
+local_track(
+  local_id TEXT PRIMARY KEY,
+  recording_id INTEGER NOT NULL REFERENCES recording(id) ON DELETE CASCADE,
+  artist_id INTEGER REFERENCES artist(id) ON DELETE SET NULL,
+  title TEXT NOT NULL, artist TEXT NOT NULL DEFAULT '', album TEXT NOT NULL DEFAULT '',
+  duration_ms INTEGER, format TEXT NOT NULL DEFAULT '', metadata_hash TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX local_track_recording ON local_track(recording_id);
 
 recording_isrc(isrc TEXT PRIMARY KEY, recording_id INTEGER NOT NULL
   REFERENCES recording(id) ON DELETE CASCADE);
@@ -191,6 +203,12 @@ index, and the `tag.kind` column (`genre` or `tag`). Databases created by an
 early Alpha.2 build are upgraded automatically, with duplicate provider
 mappings collapsed to the strongest row first.
 
+Schema v3 adds `recording.source_key`, a local-only recording identity, and the
+`local_track` table. A local file id is stable (`local:<id>`), no absolute path
+is stored, and different files with the same title are not merged. Removing a
+file removes its local mapping and relation, but keeps the recording, ratings
+and listening history.
+
 Allowed `confidence` labels (no invented similarity coefficients):
 `identifier`, `metadata`, `confirmed`, `reported`, `tagged`. For recommendation
 links the label is `reported`; confirmations track the number of independent seed
@@ -204,11 +222,14 @@ graph.available            // boolean
 graph.error                // short stable code when unavailable
 graph.cache                // adapter, see below
 graph.rememberArtists(artists)          // artist objects from model.cjs
+graph.syncLocalLibrary(items)           // metadata-only local library snapshot
 graph.recordReport(report, seedArtists) // report from Discovery.recommend
 graph.recordVote(recordingMbid, vote)   // 'like' | 'dislike' | null
 graph.recordChoice(recordingMbid, track)
 graph.recordPlayback(event)             // derived main-process event
 graph.recordFavorite(track, liked)
+graph.tasteData()                       // bounded read-only snapshot for Taste Engine
+graph.tasteRevision()                   // cheap signature for profile cache invalidation
 graph.stats()                           // aggregate counts, no rows
 graph.clearCache()
 graph.close()
@@ -246,17 +267,38 @@ track identifier maps to exactly one recording; if a later, better match is
 accepted, the mapping is re-pointed instead of duplicated, and playback events
 that were stored before the mapping are backfilled with the recording id.
 
+## Local library
+
+`LocalLibrary` keeps parsing files only when the user adds them. The main process
+passes its existing `list()` metadata to `syncLocalLibrary`: local id, title,
+artist, album, duration and format. No file path is written to SQLite. A local
+file gets a stable `source_key = 'local:<id>'`, an internal recording, an artist
+entity and provider mapping `local`. Re-syncing updates metadata in place;
+different files with the same title stay separate unless a later verified match
+is explicit. Removing a local track removes its local mapping, `local_track` row
+and local performance relation while keeping ratings and event history. A future
+MusicBrainz match can attach an MBID to the same recording row.
+
 ## Playback events
 
 `playback.cjs` consumes the existing `player-state` stream. It records `play`,
 `complete`, `skip` and `replay` with positions and a `played_ms` value accumulated
-from real position deltas (forward jumps over 2.5 s are seeks and are not counted).
-A completion requires at least 80% of a normal track to have actually played (50%
-for tracks up to 10 s). Seeking to the end is not a listened completion. Closing
-the app, pausing, buffering or a playback error emits no event. Likes and
-favourites are stored separately as ratings and events.
+from real position deltas (forward jumps over 1.5 s are seeks and are not counted).
+A skip is only recorded after at least 3 s of real listening and before 85% of
+the track. A completion requires at least 80% of a normal track to have actually
+played (50% for tracks up to 10 s). A completion followed by a new start from the
+beginning is a separate `replay` event. Seeking to the end is not a listened
+completion. Closing the app, pausing, buffering or a playback error emits no
+event. Likes, favourites and Discovery votes are stored separately as ratings and
+explicit events.
 
-## Known Alpha.2 limits
+Event types are `play`, `complete`, `skip`, `replay`, `like`, `dislike`,
+`unlike`, `favorite_add` and `favorite_remove`. Discovery votes use
+`like`/`dislike`/`unlike`; Zvuk and local favourites use
+`favorite_add`/`favorite_remove`. Ratings remain the canonical explicit state, so
+the Taste Engine does not count a rating and its matching event twice.
+
+## Known Alpha.3 limits
 
 - MusicBrainz recording responses expose releases but not disc/track positions,
   so `release_track` rows are written only if a caller supplies verified
@@ -267,13 +309,20 @@ favourites are stored separately as ratings and events.
 - Local music is represented by provider `local` events. Automatic matching of
   local files to MusicBrainz is deferred; the schema allows provider mappings for
   it.
-- The graph is not visualised in Alpha.2. Only aggregate statistics are exposed.
+- The graph is not visualised. Only aggregate statistics and the taste profile are exposed.
+
+## Taste Engine
+
+Alpha.3 adds `src/taste/` (see `src/taste/README.md`). It reads a bounded,
+read-only snapshot of events, ratings, recordings, artists and tags. It never
+modifies the graph and never sends history outside the machine. Discovery uses
+its optional ranking only when the listener enables «Учитывать мой вкус».
 
 ## IPC (settings window only)
 
 - `music-graph-stats` → `{ available, schemaVersion, file, dbSizeBytes,
   counts: { artists, recordings, releaseGroups, releases, releaseTracks, tags,
-  relations, mappings, ratings, events }, cache: { hits, misses, writes,
+  relations, mappings, ratings, events, localTracks }, cache: { hits, misses, writes,
   entries }, lastUpdated, recovered, error }`
 - `music-graph-clear-cache` → `{ cleared, stats }`
 

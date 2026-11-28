@@ -15,6 +15,7 @@ const TABLES = [
   'entity_tag',
   'external_cache',
   'graph_meta',
+  'local_track',
   'mapping_evidence',
   'provider_mapping',
   'rating',
@@ -58,7 +59,7 @@ function count(db, table) {
   return db.prepare('SELECT count(*) AS n FROM ' + table).get().n;
 }
 
-test('creates schema v2 with WAL, foreign keys and MBID rules', () => {
+test('creates schema v3 with WAL, foreign keys and MBID rules', () => {
   const directory = makeDirectory();
   const file = path.join(directory, 'music-graph.sqlite');
   let db;
@@ -72,7 +73,7 @@ test('creates schema v2 with WAL, foreign keys and MBID rules', () => {
     assert.equal(db.path, path.resolve(file));
     assert.ok(db.raw);
     assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
     assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
     assert.equal(db.integrityCheck(), true);
     assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'provider_mapping_recording_identity'").get());
@@ -120,12 +121,12 @@ test('migrations are idempotent on reopen', () => {
       assert.equal(second.status.available, true);
       assert.equal(second.status.created, false);
       assert.equal(second.status.recovered, false);
-      assert.equal(second.status.schemaVersion, 2);
-      assert.equal(second.prepare('PRAGMA user_version').get().user_version, 2);
-      assert.equal(count(second, 'schema_migrations'), 2);
+      assert.equal(second.status.schemaVersion, 3);
+      assert.equal(second.prepare('PRAGMA user_version').get().user_version, 3);
+      assert.equal(count(second, 'schema_migrations'), 3);
       const versions = second.prepare('SELECT version FROM schema_migrations ORDER BY version')
         .all().map((row) => row.version);
-      assert.deepEqual(versions, [1, 2]);
+      assert.deepEqual(versions, [1, 2, 3]);
       assert.equal(second.prepare('SELECT value FROM graph_meta WHERE key = ?').get('seed').value, 'one');
     } finally {
       second.close();
@@ -187,14 +188,14 @@ test('corrupt database is quarantined and replaced without touching neighbours',
     try {
       assert.equal(db.status.available, true);
       assert.equal(db.status.recovered, true);
-      assert.equal(db.status.schemaVersion, 2);
+      assert.equal(db.status.schemaVersion, 3);
       assert.equal(db.status.error, null);
       assert.equal(db.integrityCheck(), true);
       for (const name of TABLES) {
         assert.ok(tableNames(db).includes(name), 'missing fresh table ' + name);
       }
       assert.equal(count(db, 'artist'), 0);
-      assert.equal(count(db, 'schema_migrations'), 2);
+      assert.equal(count(db, 'schema_migrations'), 3);
 
       const quarantined = fs.readdirSync(directory).filter((name) => name.includes('.corrupt-'));
       assert.equal(quarantined.length, 1);
@@ -238,7 +239,7 @@ test('a database from a newer schema is refused without modification', () => {
     const verify = new DatabaseSync(file);
     try {
       assert.equal(verify.prepare('PRAGMA user_version').get().user_version, 99);
-      assert.equal(verify.prepare('SELECT count(*) AS n FROM schema_migrations').get().n, 2);
+      assert.equal(verify.prepare('SELECT count(*) AS n FROM schema_migrations').get().n, 3);
       assert.equal(verify.prepare('SELECT value FROM graph_meta WHERE key = ?').get('marker').value, 'kept');
       assert.equal(verify.prepare(
         "SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'artist'"
@@ -268,9 +269,9 @@ test('a pending migration keeps exactly one backup of the existing file', () => 
     const db = openGraphDatabase(file);
     try {
       assert.equal(db.status.available, true);
-      assert.equal(db.status.schemaVersion, 2);
-      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
-      assert.equal(count(db, 'schema_migrations'), 2);
+      assert.equal(db.status.schemaVersion, 3);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+      assert.equal(count(db, 'schema_migrations'), 3);
       assert.equal(
         db.prepare('SELECT value FROM graph_meta WHERE key = ?').get('before-upgrade').value,
         'kept'

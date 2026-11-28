@@ -7,6 +7,7 @@ const {createProviders,DiscoveryError}=require('./discovery/providers.cjs');
 const {createStorage}=require('./discovery/storage.cjs');
 const {openMusicGraph}=require('./graph/index.cjs');
 const {createPlaybackTracker}=require('./graph/playback.cjs');
+const {createTasteEngine}=require('./taste/engine.cjs');
 // Alpha owns its profile and instance lock independently of the installed stable edition.
 const profileData=path.join(app.getPath('appData'),'orbita-player-alpha');fs.mkdirSync(profileData,{recursive:true});app.setPath('userData',profileData);app.setPath('sessionData',profileData);app.setName('Orbita Alpha');
 if(process.platform==='win32')app.setAppUserModelId('Orbita.Player.Alpha');
@@ -16,7 +17,7 @@ const {LocalLibrary}=require('./local-library.cjs');const {MediaBroker}=require(
 protocol.registerSchemesAsPrivileged([{scheme:'volna-media',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}}]);
 const diagnostics=new (require('./diagnostics.cjs').Diagnostics)();let localLibrary,media,loudnessStore,playbackStore,streamGeneration=0,streamRequests;
 const authChildren=new Set();
-let updates;let discovery;let settingsWindow;let win,auth,web,api,tray,mini,modes,playerState={paused:true,volume:.7,time:0,duration:0},quitting=false;let lastMiniCover;let musicGraph,playbackTracker;
+let updates;let discovery;let settingsWindow;let win,auth,web,api,tray,mini,modes,playerState={paused:true,volume:.7,time:0,duration:0},quitting=false;let lastMiniCover;let musicGraph,playbackTracker,taste;
 function sendMiniState(force=false){if(!mini||mini.isDestroyed())return;const packet={...playerState};if(!force&&packet.cover===lastMiniCover)delete packet.cover;else lastMiniCover=packet.cover;mini.webContents.send('widget-state',packet);}
 const widgetUI=pathToFileURL(path.join(__dirname,'widget.html')).href;const ui=pathToFileURL(path.join(__dirname,'index.html')).href;
 const vault=()=>path.join(app.getPath('userData'),'account.bin');
@@ -104,8 +105,8 @@ app.whenReady().then(async()=>{
  handle('restore',()=>{diagnostics.add('account-operation',{stage:'restore'});return accountSession.restore();});
  handle('logout',()=>accountSession.logout());
  handle('wave',settings=>api.wave(settings));handle('collection',()=>api.collection());handle('tracks',ids=>api.tracks(ids));handle('playlists',ids=>api.playlists(ids));handle('playlist',(id,offset)=>api.playlist(id,offset));handle('search',(q,cursor)=>api.search(q,cursor));handle('artist',(id,offset)=>api.artist(id,offset));handle('album',id=>api.album(id));handle('stream',async(id,quality)=>{const generation=++streamGeneration;media.stopRemote();const stream=await streamRequests.request(id,quality);if(generation!==streamGeneration)throw Error(i18n.t('[PLAYBACK_SUPERSEDED] Выбран другой трек'));return {url:media.issue(stream.url,{expire:stream.expire,renew:async()=>{if(generation!==streamGeneration)throw Error('Superseded');const refreshed=await streamRequests.request(id,quality);if(generation!==streamGeneration)throw Error('Superseded');return refreshed;}}),quality:stream.quality,requested:stream.requested};});
- handle('local-list',()=>localLibrary.list());handle('local-stream',id=>{streamRequests.cancelPending();streamGeneration++;media.stopRemote();return media.local(id);});handle('local-remove',id=>{if(typeof id!=='string')throw Error(i18n.t('Некорректный трек'));return localLibrary.remove(id);});
- handle('local-add',async(kind)=>{if(!['files','folder'].includes(kind))throw Error(i18n.t('Некорректный выбор'));if(localLibrary.busy)throw Error(i18n.t('Дождитесь завершения добавления.'));const result=await dialog.showOpenDialog(win,{title:kind==='folder'?i18n.t('Выберите папку с музыкой'):i18n.t('Выберите аудиофайлы'),properties:kind==='folder'?['openDirectory']:['openFile','multiSelections'],filters:kind==='files'?[{name:i18n.t('Музыка'),extensions:['mp3','flac','wav','ogg','opus','m4a','aac','webm']}]:[]});if(result.canceled)return null;return localLibrary.add(result.filePaths);});
+ handle('local-list',()=>localLibrary.list());handle('local-stream',id=>{streamRequests.cancelPending();streamGeneration++;media.stopRemote();return media.local(id);});handle('local-remove',async id=>{if(typeof id!=='string')throw Error(i18n.t('Некорректный трек'));const items=await localLibrary.remove(id);try{musicGraph?.syncLocalLibrary(items);}catch{}return items;});
+ handle('local-add',async(kind)=>{if(!['files','folder'].includes(kind))throw Error(i18n.t('Некорректный выбор'));if(localLibrary.busy)throw Error(i18n.t('Дождитесь завершения добавления.'));const result=await dialog.showOpenDialog(win,{title:kind==='folder'?i18n.t('Выберите папку с музыкой'):i18n.t('Выберите аудиофайлы'),properties:kind==='folder'?['openDirectory']:['openFile','multiSelections'],filters:kind==='files'?[{name:i18n.t('Музыка'),extensions:['mp3','flac','wav','ogg','opus','m4a','aac','webm']}]:[]});if(result.canceled)return null;const added=await localLibrary.add(result.filePaths);try{musicGraph?.syncLocalLibrary(added.items);}catch{}return added;});
 });
 app.on('before-quit',()=>{updates?.stop();discovery?.cancel();playbackTracker?.stop();try{playbackStore?.finish(playerState);}catch{}try{musicGraph?.close();}catch{}quitting=true;});app.on('window-all-closed',()=>app.quit());
 
@@ -124,6 +125,28 @@ function registerDiscovery() {
   musicGraph = null;
  }
  playbackTracker = createPlaybackTracker((event) => { musicGraph?.recordPlayback(event); });
+ setImmediate(() => {
+  try {
+   if (musicGraph?.available) {
+    const items = localLibrary.list();
+    // An empty snapshot at startup may mean a malformed library file; never
+    // mass-remove local mappings from it. Explicit add/remove operations still
+    // pass their confirmed snapshots to syncLocalLibrary.
+    if (items.length) musicGraph.syncLocalLibrary(items);
+   }
+  } catch (error) {
+   diagnostics.add('music-graph', { stage: 'local-sync-failed', code: String(error?.code || 'internal') });
+  }
+ });
+ try {
+  if (musicGraph?.available) taste = createTasteEngine({
+   loadData: () => musicGraph.tasteData(),
+   revision: () => musicGraph.tasteRevision(),
+  });
+ } catch (error) {
+  diagnostics.add('taste-engine', { stage: 'initialization-failed', code: String(error?.code || 'internal') });
+  taste = null;
+ }
  const catalogScope = () => {
   const profile = accountSession?.profile;
   const identity = profile?.id ?? profile?.user_id ?? profile?.userId ?? profile?.username;
@@ -139,9 +162,10 @@ function registerDiscovery() {
   graph: musicGraph,
   cache: musicGraph?.cache,
   catalogScope,
+  taste,
  });
  handle('discovery-identify', names => discovery.identify(names), 'main');
- handle('discovery-recommend', (ids, mode, count) => discovery.recommend(ids, mode, count), 'main');
+ handle('discovery-recommend', (ids, mode, count, useTaste) => discovery.recommend(ids, mode, count, { taste: useTaste === true }), 'main');
  handle('discovery-cancel', () => { discovery.cancel(); return true; }, 'main');
  handle('discovery-vote', (id, vote) => discovery.saveFeedback(id, vote), 'main');
  handle('discovery-choose', (id, track) => discovery.choose(id, track), 'main');
@@ -157,9 +181,14 @@ function registerDiscovery() {
  }
  handle('music-graph-stats', () => musicGraph ? musicGraph.stats() : {
   available: false, schemaVersion: 0, file: 'music-graph.sqlite', dbSizeBytes: 0,
-  counts: { artists: 0, recordings: 0, releaseGroups: 0, releases: 0, releaseTracks: 0, tags: 0, relations: 0, mappings: 0, ratings: 0, events: 0 },
+  counts: { artists: 0, recordings: 0, releaseGroups: 0, releases: 0, releaseTracks: 0, tags: 0, relations: 0, mappings: 0, ratings: 0, events: 0, localTracks: 0 },
   cache: { hits: 0, misses: 0, writes: 0, evictions: 0, entries: 0 },
   lastUpdated: null, recovered: false, error: 'graph-unavailable',
  }, 'settings');
  handle('music-graph-clear-cache', () => musicGraph ? musicGraph.clearCache() : { cleared: 0, error: 'graph-unavailable' }, 'settings');
+ handle('taste-profile', () => {
+  if (!taste || musicGraph?.available !== true) return { available: false, error: 'taste-unavailable' };
+  try { return { available: true, ...taste.sanitizedProfile() }; }
+  catch { return { available: false, error: 'taste-unavailable' }; }
+ }, 'settings');
 }

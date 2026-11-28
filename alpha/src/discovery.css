@@ -141,3 +141,144 @@
 #musicGraphSummary:empty, #musicGraphStatus:empty {
   display: none;
 }
+.tasteProfile {
+  border-top: 1px solid var(--soft-edge);
+  margin: 14px 0 0;
+  padding-top: 12px;
+}
+.tasteProfile h3 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  margin: 0 0 6px;
+  color: var(--ink);
+}
+.tasteHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+body.settingsPage .tasteHead {
+  font-size: 12px;
+  color: var(--muted);
+}
+.tasteBadge {
+  border: 1px solid var(--soft-edge);
+  border-radius: 999px;
+  padding: 1px 9px;
+  background: var(--surface2);
+  white-space: nowrap;
+}
+.tasteBadge[hidden] {
+  display: none;
+}
+.tasteBadge.is-insufficient {
+  color: var(--muted);
+}
+.tasteBadge.is-emerging {
+  color: var(--cream);
+  border-color: color-mix(in srgb, var(--cream), transparent 55%);
+}
+.tasteBadge.is-usable {
+  color: var(--teal);
+  border-color: color-mix(in srgb, var(--teal), transparent 55%);
+}
+.tasteBadge.is-strong {
+  color: var(--orange);
+  border-color: color-mix(in srgb, var(--orange), transparent 55%);
+}
+.tasteCounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 4px 18px;
+  margin: 8px 0;
+}
+.tasteCounts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--soft-edge);
+  padding: 3px 0;
+}
+.tasteCounts dt {
+  min-width: 0;
+  color: var(--muted);
+}
+.tasteCounts dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+body.settingsPage .tasteMeta,
+body.settingsPage .tasteHint,
+body.settingsPage .tasteStatus {
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+body.settingsPage .tasteStatus {
+  margin-top: 6px;
+}
+#tasteLinks:empty, #tasteRatings:empty, #tasteHint:empty, #tasteStatus:empty {
+  display: none;
+}
+.tasteLists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 18px;
+  margin: 8px 0 0;
+}
+.tasteList[hidden] {
+  display: none;
+}
+.tasteList h4 {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tasteList ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tasteList li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tasteName {
+  min-width: 0;
+}
+.tasteKind, .tasteNote {
+  font-size: 11px;
+  color: var(--muted);
+}
+.tasteNote {
+  font-variant-numeric: tabular-nums;
+}
+.discoveryTasteField {
+  align-items: center;
+}
+.discoveryTasteField input {
+  accent-color: var(--teal);
+}
+.discoveryTasteBadge {
+  margin: 4px 0 0;
+  padding: 2px 9px;
+  width: fit-content;
+  border: 1px solid var(--soft-edge);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+}

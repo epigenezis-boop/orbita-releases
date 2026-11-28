@@ -4,8 +4,8 @@ const { DiscoveryError } = require('./providers.cjs');
 const { mbid, text, artist, resolveArtists, radioCandidates, recording, matchRecording } = require('./model.cjs');
 
 class Discovery {
-  constructor({ providers, storage, searchZvuk, connected, progress, graph = null, cache = null, catalogScope = null }) {
-    Object.assign(this, { providers, storage, searchZvuk, connected, progress, graph, persistentCache: cache, catalogScope });
+  constructor({ providers, storage, searchZvuk, connected, progress, graph = null, cache = null, catalogScope = null, taste = null }) {
+    Object.assign(this, { providers, storage, searchZvuk, connected, progress, graph, persistentCache: cache, catalogScope, taste });
     this.artistOptions = new Set();
     this.artistDetails = new Map();
     this.matchCache = new Map();
@@ -70,17 +70,20 @@ class Discovery {
     });
   }
 
-  recommend(seedIds, mode, count) {
+  recommend(seedIds, mode, count, options = {}) {
     if (!Array.isArray(seedIds) || seedIds.length < 1 || seedIds.length > 4 ||
         new Set(seedIds).size !== seedIds.length || seedIds.some((id) => typeof id !== 'string' || !this.artistOptions.has(id)) ||
-        !['easy', 'medium', 'hard'].includes(mode) || ![10, 20, 30].includes(count)) {
+        !['easy', 'medium', 'hard'].includes(mode) || ![10, 20, 30].includes(count) ||
+        options === null || typeof options !== 'object' || (options.taste !== undefined && typeof options.taste !== 'boolean')) {
       throw new DiscoveryError('invalid-seeds');
     }
+    const useTaste = options.taste === true && Boolean(this.taste);
     this.report = null;
     return this.start(async (signal) => {
       this.progress({ stage: 'radio' });
       const responses = [];
       const notices = new Set();
+      if (options.taste === true && !this.taste) notices.add('taste:unavailable');
       for (const seed of seedIds) {
         try {
           responses.push({ seed, data: await this.radio(seed, mode, signal) });
@@ -91,7 +94,7 @@ class Discovery {
         }
       }
       const candidates = radioCandidates(responses, seedIds, count);
-      const candidatesWithMetadata = [];
+      let candidatesWithMetadata = [];
       let consecutiveMetadataFailures = 0;
       let stopMetadata = false;
       let matchingFailure;
@@ -140,6 +143,22 @@ class Discovery {
         notices: [...notices], candidates: candidatesWithMetadata,
         catalogRevision,
       };
+      if (useTaste && this.taste) {
+        try {
+          const profile = this.taste.profile();
+          const ranked = this.taste.rank(this.report.candidates, profile);
+          if (ranked && Array.isArray(ranked.candidates)) {
+            this.report.candidates = ranked.candidates;
+            this.report.taste = ranked.summary;
+            if (!ranked.summary?.sufficient) notices.add('taste:insufficient');
+          } else {
+            notices.add('taste:unavailable');
+          }
+        } catch {
+          notices.add('taste:unavailable');
+        }
+        this.report.notices = [...notices];
+      }
       if (this.graph) {
         try {
           if (this.graph.available === false) notices.add('graph:unavailable');
@@ -259,7 +278,7 @@ class Discovery {
 
   exportReport() {
     if (!this.report) throw new DiscoveryError('no-report');
-    const { schema, generatedAt, seedIds, mode, requested, source, metadataSource, artworkSource, notices, candidates } = this.report;
+    const { schema, generatedAt, seedIds, mode, requested, source, metadataSource, artworkSource, notices, candidates, taste } = this.report;
     function publicMatch(entry) {
       const { id, title, artist, album, albumId, duration } = entry.track;
       return { track: { id, title: text(title), artist: text(artist), album: text(album), albumId, duration },
@@ -267,8 +286,10 @@ class Discovery {
     }
     return {
       schema, generatedAt, seedIds, mode, requested, source, metadataSource, artworkSource, notices,
-      candidates: candidates.map(({ id, artistId, artistName, seedArtistIds, listenCount, recording, match, feedback }) => ({
+      ...(taste ? { taste } : {}),
+      candidates: candidates.map(({ id, artistId, artistName, seedArtistIds, listenCount, recording, match, feedback, taste: candidateTaste }) => ({
         id, artistId, artistName, seedArtistIds, listenCount, recording, feedback,
+        ...(candidateTaste ? { taste: candidateTaste } : {}),
         match: { status: match.status, choice: match.choice ? publicMatch(match.choice) : null,
           options: match.options.map(publicMatch) },
       })),

@@ -4,7 +4,7 @@
 // inside a single transaction by database.cjs; `PRAGMA user_version` mirrors the
 // highest applied version. No user data may be interpolated into this SQL.
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const migrations = [
   {
@@ -262,6 +262,38 @@ CREATE UNIQUE INDEX IF NOT EXISTS provider_mapping_recording_identity
 CREATE INDEX IF NOT EXISTS user_event_provider
   ON user_event(provider, provider_track_id);
 ALTER TABLE tag ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+`,
+  },
+  {
+    version: 3,
+    sql: `
+-- Local files are identified by a stable library id, never by a path. A local
+-- recording keeps its own row, so files that share a title are not merged.
+ALTER TABLE recording ADD COLUMN source_key TEXT;
+
+DROP INDEX IF EXISTS recording_local_identity;
+CREATE UNIQUE INDEX IF NOT EXISTS recording_local_identity
+  ON recording(title_key, disambiguation)
+  WHERE mbid IS NULL AND source_key IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS recording_source_key
+  ON recording(source_key) WHERE source_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS local_track (
+  local_id TEXT PRIMARY KEY,
+  recording_id INTEGER NOT NULL REFERENCES recording(id) ON DELETE CASCADE,
+  artist_id INTEGER REFERENCES artist(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  artist TEXT NOT NULL DEFAULT '',
+  album TEXT NOT NULL DEFAULT '',
+  duration_ms INTEGER,
+  format TEXT NOT NULL DEFAULT '',
+  metadata_hash TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS local_track_recording
+  ON local_track(recording_id);
 `,
   },
 ];

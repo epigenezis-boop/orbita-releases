@@ -238,13 +238,35 @@ test('clearing a Discovery vote also clears its migrated legacy rating', (t) => 
   database.close();
 });
 
-test('local favorites are recorded with the local provider', (t) => {
+test('local favorites are recorded with the local provider and keep their rating after sync', (t) => {
   const { profile, graph } = seededGraph(t);
   graph.recordFavorite({ id: 'local-abc', title: 'Local tone', artist: 'Local' }, true);
+  const synced = graph.syncLocalLibrary([{ id: 'local-abc', title: 'Local tone', artist: 'Local',
+    album: 'Local', duration: 10, format: 'WAV' }]);
+  assert.equal(synced.added, 1);
   graph.close();
   const database = openGraphDatabase(path.join(profile, 'music-graph.sqlite'));
-  const event = database.prepare('SELECT provider, provider_track_id, type FROM user_event').get();
-  assert.deepEqual({ ...event }, { provider: 'local', provider_track_id: 'local-abc', type: 'like' });
+  const event = database.prepare('SELECT provider, provider_track_id, type, recording_id FROM user_event').get();
+  assert.deepEqual({
+    provider: event.provider, provider_track_id: event.provider_track_id, type: event.type,
+  }, { provider: 'local', provider_track_id: 'local-abc', type: 'favorite_add' });
+  assert.ok(event.recording_id);
+  const rating = database.prepare("SELECT value FROM rating WHERE entity_id = ? AND source = 'player'").get(event.recording_id);
+  assert.equal(rating.value, 1);
+  database.close();
+});
+
+test('local sync reuses a unique known artist row instead of creating a namesake', (t) => {
+  const { profile, graph } = seededGraph(t);
+  assert.equal(graph.rememberArtists([{ id: nightwish, name: 'Nightwish' }]), 1);
+  graph.syncLocalLibrary([{ id: 'local-known', title: 'Known', artist: 'Nightwish',
+    album: 'Local', duration: 10, format: 'WAV' }]);
+  graph.close();
+  const database = openGraphDatabase(path.join(profile, 'music-graph.sqlite'));
+  assert.equal(database.prepare('SELECT COUNT(*) AS n FROM artist WHERE name_key = ?').get('nightwish').n, 1);
+  const track = database.prepare('SELECT artist_id FROM local_track WHERE local_id = ?').get('local-known');
+  const known = database.prepare('SELECT id FROM artist WHERE mbid = ?').get(nightwish);
+  assert.equal(track.artist_id, known.id);
   database.close();
 });
 

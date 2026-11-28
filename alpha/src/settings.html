@@ -24,6 +24,23 @@
   <p id="musicGraphSchema" class="musicGraphMeta"></p>
   <p id="musicGraphUpdated" class="musicGraphMeta"></p>
   <p id="musicGraphSummary" class="musicGraphMeta" role="status" aria-live="polite"></p>
+  <div class="tasteProfile" id="tasteProfile" data-no-i18n aria-labelledby="tasteProfileTitle">
+    <h3 id="tasteProfileTitle"></h3>
+    <p class="tasteHead"><span class="tasteBadge" id="tasteSufficiency" hidden></span><span id="tasteHeadline"></span></p>
+    <dl class="tasteCounts" id="tasteCounts"></dl>
+    <p class="tasteMeta" id="tasteLinks"></p>
+    <p class="tasteMeta" id="tasteRatings"></p>
+    <div class="tasteLists">
+      <div class="tasteList"><h4 id="tasteArtistsTitle"></h4><ul id="tasteArtists"></ul></div>
+      <div class="tasteList"><h4 id="tasteGenresTitle"></h4><ul id="tasteGenres"></ul></div>
+      <div class="tasteList"><h4 id="tasteTagsTitle"></h4><ul id="tasteTags"></ul></div>
+      <div class="tasteList"><h4 id="tasteNegativeTitle"></h4><ul id="tasteNegative"></ul></div>
+      <div class="tasteList"><h4 id="tasteNewTitle"></h4><ul id="tasteNew"></ul></div>
+      <div class="tasteList"><h4 id="tasteRecordingsTitle"></h4><ul id="tasteRecordings"></ul></div>
+    </div>
+    <p class="tasteHint" id="tasteHint"></p>
+    <p class="tasteStatus" id="tasteStatus" role="status" aria-live="polite"></p>
+  </div>
   <div class="loginActions">
     <button id="musicGraphRefresh" type="button">Обновить</button>
     <button id="musicGraphClearCache" type="button" disabled>Очистить кэш</button>

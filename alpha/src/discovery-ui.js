@@ -6,9 +6,10 @@ const DiscoveryUI = (() => {
   const generate = $('discoveryGenerate');
   const cancelButton = $('discoveryCancel');
   const exportButton = $('discoveryExport');
+  const tasteToggle = $('discoveryTaste');
   const choices = $('discoveryChoices');
   const results = $('discoveryResults');
-  const { pair, error: errorCopy } = DiscoveryCopy;
+  const { pair, error: errorCopy, tasteReason } = DiscoveryCopy;
   const fields = [...panel.querySelectorAll('[data-seed]')];
   let artists = [];
   let selected = [];
@@ -25,6 +26,7 @@ const DiscoveryUI = (() => {
   function controls() {
     for (const field of fields) field.disabled = busy;
     for (const select of choices.querySelectorAll('select')) select.disabled = busy;
+    tasteToggle.disabled = busy;
     submit.disabled = busy;
     generate.disabled = busy || !selected.length || selected.some((id) => !id) ||
       new Set(selected).size !== selected.length;
@@ -128,6 +130,10 @@ const DiscoveryUI = (() => {
     const details = element('details', 'discoveryDetails');
     details.append(element('summary', '', pair('Источники и сопоставление', 'Sources and matching')));
     details.append(element('p', '', 'ListenBrainz Radio · MusicBrainz · ' + (recording?.id || candidate.id)));
+    if (candidate.taste?.reasons?.length) {
+      details.append(element('p', '', pair('Профиль вкуса: ', 'Taste profile: ') +
+        candidate.taste.reasons.map((reason) => tasteReason(reason.code)).join(' · ')));
+    }
     if (candidate.listenCount !== null) {
       details.append(element('p', '', pair('Прослушивания в ListenBrainz: ', 'ListenBrainz listens: ') + candidate.listenCount));
     }
@@ -171,6 +177,14 @@ const DiscoveryUI = (() => {
     body.append(element('p', '', [recording?.artistCredit || candidate.artistName, album,
       recording?.durationMs ? time(recording.durationMs / 1000) : ''].filter(Boolean).join(' · ')));
     body.append(element('p', 'hint', matchCopy(match)));
+    if (candidate.taste) {
+      const badge = candidate.taste.negative
+        ? pair('Отрицательное предпочтение', 'Negative preference')
+        : candidate.taste.familiarity === 'new'
+          ? pair('Музыкальное открытие', 'New discovery')
+          : pair('Знакомая музыка', 'Known music');
+      body.append(element('p', 'discoveryTasteBadge', badge));
+    }
 
     const actions = element('div', 'discoveryActions');
     if (target) {
@@ -252,7 +266,7 @@ const DiscoveryUI = (() => {
     report = null;
     paintResults();
     void run(() => pair('Запрашиваю ListenBrainz Radio…', 'Requesting ListenBrainz Radio…'), async (current) => {
-      const value = await call('discovery-recommend', selected, $('discoveryMode').value, Number($('discoveryCount').value));
+      const value = await call('discovery-recommend', selected, $('discoveryMode').value, Number($('discoveryCount').value), tasteToggle.checked);
       if (!current()) return;
       report = value;
       paintResults();

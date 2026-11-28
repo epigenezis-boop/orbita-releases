@@ -427,5 +427,7 @@
   "Пользовательские события": "User events",
   "Размер базы": "Database size",
   "Обновить": "Refresh",
-  "Очистить кэш": "Clear cache"
+  "Очистить кэш": "Clear cache",
+  "Профиль вкуса": "Taste profile",
+  "Учитывать мой вкус": "Use my taste"
 });
