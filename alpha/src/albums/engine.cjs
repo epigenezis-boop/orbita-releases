@@ -542,6 +542,16 @@ async function generateShelf(category, candidates, context, options = {}) {
         if (full?.status === 'matched' && full.album) {
           item.album = full.album;
           item.match = full;
+          const target = selected.find((entry) => entry.candidate.groupId === item.candidate.groupId);
+          if (target) {
+            const rescored = scoreCandidate(item.candidate, context, category, item.base.signals, {
+              store: options.store, availability: full.album.availability,
+            });
+            target.album = full.album;
+            target.score = rescored.score;
+            target.reason = rescored.reason;
+            target.match = full;
+          }
         }
       } catch { /* keep the honest unconfirmed snapshot */ }
     }
@@ -734,7 +744,7 @@ function createAlbumEngine({ store, taste, provider, log = () => {}, config = CO
     if (!albums.length) {
       const noFull = shelfKey === 'album_day' && (generated.rejections['no-full-edition'] || 0) > 0;
       return { ...store.reject(shelfKey, {
-        status: reason === 'manual' ? 'empty' : 'kept',
+        status: current > 0 || reason !== 'manual' ? 'kept' : 'empty',
         result: noFull ? 'no-full-edition' : reason === 'manual' ? 'no-candidates' : 'kept',
         reason: meta,
       }), shelfKey, fullCount: 0, partialCount: 0, matched: 0, errors: meta.errors,
