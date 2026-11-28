@@ -4,7 +4,7 @@
 // inside a single transaction by database.cjs; `PRAGMA user_version` mirrors the
 // highest applied version. No user data may be interpolated into this SQL.
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const migrations = [
   {
@@ -294,6 +294,91 @@ CREATE TABLE IF NOT EXISTS local_track (
 
 CREATE INDEX IF NOT EXISTS local_track_recording
   ON local_track(recording_id);
+`,
+  },
+  {
+    version: 4,
+    sql: `
+-- Playlists are local-first. Zvuk is only a catalog/stream provider: no stream
+-- URL, token, cookie or absolute file path is stored here.
+CREATE TABLE IF NOT EXISTS playlist (
+  id INTEGER PRIMARY KEY,
+  system_key TEXT UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL CHECK(type IN ('manual', 'smart')),
+  category TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  auto INTEGER NOT NULL DEFAULT 1,
+  refresh_minutes INTEGER,
+  personalization TEXT NOT NULL DEFAULT 'unknown',
+  status TEXT NOT NULL DEFAULT 'new',
+  current_version INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS playlist_version (
+  id INTEGER PRIMARY KEY,
+  playlist_id INTEGER NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  taste_version INTEGER,
+  item_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ready',
+  error TEXT,
+  UNIQUE(playlist_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS playlist_item (
+  id INTEGER PRIMARY KEY,
+  version_id INTEGER NOT NULL REFERENCES playlist_version(id) ON DELETE CASCADE,
+  recording_id INTEGER,
+  provider TEXT NOT NULL DEFAULT '',
+  provider_track_id TEXT NOT NULL DEFAULT '',
+  provider_parent_id TEXT NOT NULL DEFAULT '',
+  position INTEGER NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '{}',
+  confidence TEXT NOT NULL DEFAULT '',
+  availability TEXT NOT NULL DEFAULT 'unavailable',
+  track_json TEXT NOT NULL DEFAULT 'null',
+  created_at TEXT NOT NULL,
+  UNIQUE(version_id, position)
+);
+CREATE INDEX IF NOT EXISTS playlist_item_recording ON playlist_item(recording_id);
+CREATE INDEX IF NOT EXISTS playlist_item_provider ON playlist_item(provider, provider_track_id);
+
+CREATE TABLE IF NOT EXISTS playlist_override (
+  playlist_id INTEGER NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+  recording_id INTEGER NOT NULL,
+  action TEXT NOT NULL CHECK(action IN ('pinned', 'excluded', 'ordered')),
+  position INTEGER,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(playlist_id, recording_id, action)
+);
+
+CREATE TABLE IF NOT EXISTS generation_run (
+  id INTEGER PRIMARY KEY,
+  playlist_id INTEGER NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  reason TEXT NOT NULL DEFAULT '',
+  result TEXT NOT NULL,
+  candidates INTEGER NOT NULL DEFAULT 0,
+  matched INTEGER NOT NULL DEFAULT 0,
+  errors TEXT NOT NULL DEFAULT '[]',
+  version_id INTEGER REFERENCES playlist_version(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS generation_run_playlist
+  ON generation_run(playlist_id, started_at);
+
+CREATE TABLE IF NOT EXISTS playlist_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `,
   },
 ];

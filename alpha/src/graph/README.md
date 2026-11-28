@@ -22,7 +22,7 @@ added.
 `%APPDATA%\orbita-player-alpha\music-graph.sqlite` (the isolated Alpha profile).
 The stable profile `%APPDATA%\volna-player` is never touched.
 
-## Schema v3
+## Schema v4
 
 Timestamps are ISO-8601 UTC strings. Internal entity identifiers are SQLite
 `INTEGER PRIMARY KEY` values and remain stable. MBIDs are optional (`UNIQUE`
@@ -208,6 +208,11 @@ Schema v3 adds `recording.source_key`, a local-only recording identity, and the
 is stored, and different files with the same title are not merged. Removing a
 file removes its local mapping and relation, but keeps the recording, ratings
 and listening history.
+
+Schema v4 adds the local Playlist Engine tables (`playlist`, `playlist_version`,
+`playlist_item`, `playlist_override`, `generation_run`, `playlist_settings`).
+Their contract and APIs are documented in `../playlists/README.md`. Existing
+Music Graph rows are preserved.
 
 Allowed `confidence` labels (no invented similarity coefficients):
 `identifier`, `metadata`, `confirmed`, `reported`, `tagged`. For recommendation

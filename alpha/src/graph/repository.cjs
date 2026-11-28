@@ -367,6 +367,27 @@ class GraphRepository {
       .get(entityType, provider, String(providerId)) || null;
   }
 
+  findRecordingByMbid(recordingMbid) {
+    const id = mbid(recordingMbid);
+    if (!id) return null;
+    return this.sql('SELECT id, mbid, title, duration_ms FROM recording WHERE mbid = ?').get(id) || null;
+  }
+
+  recordAutomaticMapping(recordingMbid, track, confidence = 'metadata') {
+    const id = mbid(recordingMbid);
+    if (!id || !track?.id) return false;
+    const recordingId = this.ensureRecording(id);
+    if (!recordingId) return false;
+    const mappingId = this.mapProvider({
+      entityType: 'recording', entityId: recordingId, provider: 'zvuk',
+      providerId: String(track.id), parentId: track.albumId ? String(track.albumId) : '',
+      basis: 'playlist-match', confidence: confidence === 'identifier' ? 'identifier' : 'metadata',
+      evidenceKey: 'playlist:' + String(track.id),
+    });
+    if (mappingId) this.touch();
+    return Boolean(mappingId);
+  }
+
   rate({ entityType, entityId, source, value }) {
     if (!entityType || !entityId || !source) return false;
     const at = this.now();

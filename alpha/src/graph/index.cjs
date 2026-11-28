@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { openGraphDatabase } = require('./database.cjs');
 const { GraphRepository } = require('./repository.cjs');
+const { createPlaylistStore } = require('../playlists/store.cjs');
 const { loadTasteData, loadTasteRevision } = require('../taste/store.cjs');
 
 const DAY = 24 * 60 * 60_000;
@@ -193,6 +194,7 @@ function openMusicGraph({ profileDir, legacyFeedbackFile, diagnostics, file }) {
   let database;
   let repository;
   let cache;
+  let playlists = null;
   let importedVotes = 0;
   let available = false;
   let error = 'graph-unavailable';
@@ -208,6 +210,8 @@ function openMusicGraph({ profileDir, legacyFeedbackFile, diagnostics, file }) {
     if (available) {
       repository = new GraphRepository(database);
       cache = createCache(database, log);
+      try { playlists = createPlaylistStore(database); }
+      catch (cause) { log('playlist-store-failed', { code: cause.code || 'internal' }); playlists = null; }
       const votes = readLegacyVotes(legacyFeedbackFile);
       if (Object.keys(votes).length) {
         try { importedVotes = repository.importVotes(votes); }
@@ -239,6 +243,7 @@ function openMusicGraph({ profileDir, legacyFeedbackFile, diagnostics, file }) {
     get recovered() { return recovered; },
     get schemaVersion() { return schemaVersion; },
     get importedVotes() { return importedVotes; },
+    get playlists() { return playlists; },
     file: path.basename(target),
     path: target,
     cache: cache || {
@@ -257,6 +262,19 @@ function openMusicGraph({ profileDir, legacyFeedbackFile, diagnostics, file }) {
       // Called after a local-library load/add/remove. Never throws into playback.
       return guard(() => repository.syncLocalLibrary(items),
         { added: 0, updated: 0, removed: 0, unchanged: 0, linked: 0 });
+    },
+    findProviderMapping(provider, providerId) {
+      if (!available) return null;
+      try { return repository.findMapping('recording', provider, String(providerId)); }
+      catch { return null; }
+    },
+    findRecordingByMbid(recordingMbid) {
+      if (!available) return null;
+      try { return repository.findRecordingByMbid(recordingMbid); }
+      catch { return null; }
+    },
+    recordAutomaticMapping(recordingMbid, track, confidence) {
+      return guard(() => repository.recordAutomaticMapping(recordingMbid, track, confidence), false);
     },
     tasteData(options) {
       if (!available) return emptyTasteData();

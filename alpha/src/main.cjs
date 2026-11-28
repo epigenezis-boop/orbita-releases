@@ -8,6 +8,10 @@ const {createStorage}=require('./discovery/storage.cjs');
 const {openMusicGraph}=require('./graph/index.cjs');
 const {createPlaybackTracker}=require('./graph/playback.cjs');
 const {createTasteEngine}=require('./taste/engine.cjs');
+const {createPlaylistEngine}=require('./playlists/engine.cjs');
+const {createPlaylistProvider}=require('./playlists/provider.cjs');
+const {createPlaylistScheduler}=require('./playlists/scheduler.cjs');
+const {createPlaylistService}=require('./playlists/index.cjs');
 // Alpha owns its profile and instance lock independently of the installed stable edition.
 const profileData=path.join(app.getPath('appData'),'orbita-player-alpha');fs.mkdirSync(profileData,{recursive:true});app.setPath('userData',profileData);app.setPath('sessionData',profileData);app.setName('Orbita Alpha');
 if(process.platform==='win32')app.setAppUserModelId('Orbita.Player.Alpha');
@@ -17,7 +21,7 @@ const {LocalLibrary}=require('./local-library.cjs');const {MediaBroker}=require(
 protocol.registerSchemesAsPrivileged([{scheme:'volna-media',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}}]);
 const diagnostics=new (require('./diagnostics.cjs').Diagnostics)();let localLibrary,media,loudnessStore,playbackStore,streamGeneration=0,streamRequests;
 const authChildren=new Set();
-let updates;let discovery;let settingsWindow;let win,auth,web,api,tray,mini,modes,playerState={paused:true,volume:.7,time:0,duration:0},quitting=false;let lastMiniCover;let musicGraph,playbackTracker,taste;
+let updates;let discovery;let settingsWindow;let win,auth,web,api,tray,mini,modes,playerState={paused:true,volume:.7,time:0,duration:0},quitting=false;let lastMiniCover;let musicGraph,playbackTracker,taste,playlistDiscovery,playlistService,playlistScheduler;
 function sendMiniState(force=false){if(!mini||mini.isDestroyed())return;const packet={...playerState};if(!force&&packet.cover===lastMiniCover)delete packet.cover;else lastMiniCover=packet.cover;mini.webContents.send('widget-state',packet);}
 const widgetUI=pathToFileURL(path.join(__dirname,'widget.html')).href;const ui=pathToFileURL(path.join(__dirname,'index.html')).href;
 const vault=()=>path.join(app.getPath('userData'),'account.bin');
@@ -100,7 +104,7 @@ app.whenReady().then(async()=>{
  handle('loudness-info',id=>loudnessStore.info(id));handle('loudness-local',id=>{const info=loudnessStore.info(id);if(!info?.eligible||!id.startsWith('local-'))throw Error(i18n.t('Файл недоступен для анализа'));return media.local(id);});handle('loudness-save',(id,stamp,p,complete)=>loudnessStore.put(id,stamp,p,complete));
  handle('like-track',async(id,liked)=>{const result=await api.likeTrack(id,liked);try{const current=String(playerState.trackId||'')===String(id);musicGraph?.recordFavorite({id,title:current?playerState.title:'',artist:current?playerState.artist:''},liked);}catch{}return result;});
  handle('auth-open' ,()=>authWindow());
- accountSession=new (require('./account-session.cjs').AccountSession)({api,stored,save,resume:()=>transport.resume(),changed:()=>{discovery.accountChanged();win.webContents.send('account-changed');},clear:async()=>{streamRequests.cancelPending();streamGeneration++;media.stopRemote();api.token=null;streamRequests.unblock();for(const child of authChildren)if(!child.isDestroyed())child.close();if(auth)auth.close();await web.closeAllConnections();await web.clearStorageData();siteIdentity.clear();fs.rmSync(vault(),{force:true});}});
+ accountSession=new (require('./account-session.cjs').AccountSession)({api,stored,save,resume:()=>transport.resume(),changed:()=>{discovery.accountChanged();playlistDiscovery?.accountChanged();win.webContents.send('account-changed');},clear:async()=>{streamRequests.cancelPending();streamGeneration++;media.stopRemote();api.token=null;streamRequests.unblock();for(const child of authChildren)if(!child.isDestroyed())child.close();if(auth)auth.close();await web.closeAllConnections();await web.clearStorageData();siteIdentity.clear();fs.rmSync(vault(),{force:true});}});
  handle('connect',async(token)=>{if(token!==undefined&&(typeof token!=='string'||token.length<10||token.length>4096||/[\r\n]/.test(token)))throw new Error(i18n.t('Неверный формат токена'));diagnostics.add('account-operation',{stage:token===undefined?'connect-site':'connect-manual'});const p=await accountSession.connect(token);if(auth)auth.close();return p;});
  handle('restore',()=>{diagnostics.add('account-operation',{stage:'restore'});return accountSession.restore();});
  handle('logout',()=>accountSession.logout());
@@ -108,7 +112,7 @@ app.whenReady().then(async()=>{
  handle('local-list',()=>localLibrary.list());handle('local-stream',id=>{streamRequests.cancelPending();streamGeneration++;media.stopRemote();return media.local(id);});handle('local-remove',async id=>{if(typeof id!=='string')throw Error(i18n.t('Некорректный трек'));const items=await localLibrary.remove(id);try{musicGraph?.syncLocalLibrary(items);}catch{}return items;});
  handle('local-add',async(kind)=>{if(!['files','folder'].includes(kind))throw Error(i18n.t('Некорректный выбор'));if(localLibrary.busy)throw Error(i18n.t('Дождитесь завершения добавления.'));const result=await dialog.showOpenDialog(win,{title:kind==='folder'?i18n.t('Выберите папку с музыкой'):i18n.t('Выберите аудиофайлы'),properties:kind==='folder'?['openDirectory']:['openFile','multiSelections'],filters:kind==='files'?[{name:i18n.t('Музыка'),extensions:['mp3','flac','wav','ogg','opus','m4a','aac','webm']}]:[]});if(result.canceled)return null;const added=await localLibrary.add(result.filePaths);try{musicGraph?.syncLocalLibrary(added.items);}catch{}return added;});
 });
-app.on('before-quit',()=>{updates?.stop();discovery?.cancel();playbackTracker?.stop();try{playbackStore?.finish(playerState);}catch{}try{musicGraph?.close();}catch{}quitting=true;});app.on('window-all-closed',()=>app.quit());
+app.on('before-quit',()=>{updates?.stop();discovery?.cancel();playlistService?.stop();playbackTracker?.stop();try{playbackStore?.finish(playerState);}catch{}try{musicGraph?.close();}catch{}quitting=true;});app.on('window-all-closed',()=>app.quit());
 
 }
 
@@ -153,9 +157,11 @@ function registerDiscovery() {
   if (identity === undefined || identity === null || identity === '') return 'anonymous';
   return crypto.createHash('sha256').update(String(identity)).digest('hex').slice(0, 24);
  };
+ const providers = createProviders(network.fetch.bind(network), { cache: musicGraph?.cache });
+ const discoveryStorage = createStorage(profileData, safeStorage);
  discovery = new Discovery({
-  providers: createProviders(network.fetch.bind(network), { cache: musicGraph?.cache }),
-  storage: createStorage(profileData, safeStorage),
+  providers,
+  storage: discoveryStorage,
   connected: () => Boolean(accountSession?.profile && api.token),
   searchZvuk: async (query, signal) => (await api.search(query, null, signal)).tracks,
   progress: (value) => { if (win && !win.isDestroyed()) win.webContents.send('discovery-progress', value); },
@@ -164,6 +170,72 @@ function registerDiscovery() {
   catalogScope,
   taste,
  });
+ playlistDiscovery = new Discovery({
+  providers,
+  storage: discoveryStorage,
+  connected: () => Boolean(accountSession?.profile && api.token),
+  searchZvuk: async (query, signal) => (await api.search(query, null, signal)).tracks,
+  progress: () => {},
+  graph: musicGraph,
+  cache: musicGraph?.cache,
+  catalogScope,
+  taste,
+ });
+ try {
+  const playlistStore = musicGraph?.playlists;
+  if (playlistStore) {
+   playlistStore.ensureSystemPlaylists();
+   const playlistGraph = {
+    tasteData: () => musicGraph.tasteData(),
+    findProviderMapping: (provider, providerId) => musicGraph.findProviderMapping(provider, providerId),
+    findRecordingByMbid: (recordingMbid) => musicGraph.findRecordingByMbid(recordingMbid),
+    recordAutomaticMapping: (recordingMbid, track, confidence) => musicGraph.recordAutomaticMapping(recordingMbid, track, confidence),
+   };
+   const playlistProvider = createPlaylistProvider({
+    searchZvuk: async (query, signal) => (await api.search(query, null, signal)).tracks,
+    graph: playlistGraph,
+    connected: () => Boolean(accountSession?.profile && api.token),
+    catalogScope,
+    cache: musicGraph?.cache,
+   });
+   const playlistEngine = createPlaylistEngine({
+    store: playlistStore,
+    taste,
+    graph: playlistGraph,
+    discovery: playlistDiscovery,
+    provider: playlistProvider,
+    localLibrary,
+   });
+   const schedulerEngine = {
+    generate: async (id, options) => {
+     const result = playlistService
+      ? await playlistService.update(id, options)
+      : await playlistEngine.generate(id, options);
+     if (result?.result === 'updated' && win && !win.isDestroyed()) {
+      win.webContents.send('playlists-updated');
+     }
+     return result;
+    },
+   };
+   playlistScheduler = createPlaylistScheduler({
+    store: playlistStore,
+    engine: schedulerEngine,
+    startupDelayMs: 20_000,
+    log: (stage, detail) => diagnostics.add('playlists', { stage, ...detail }),
+   });
+   playlistService = createPlaylistService({
+    store: playlistStore,
+    engine: playlistEngine,
+    provider: playlistProvider,
+    scheduler: playlistScheduler,
+    log: (stage, detail) => diagnostics.add('playlists', { stage, ...detail }),
+   });
+   playlistService.start();
+  }
+ } catch (error) {
+  diagnostics.add('playlists', { stage: 'initialization-failed', code: String(error?.code || 'internal') });
+  playlistService = null;
+ }
  handle('discovery-identify', names => discovery.identify(names), 'main');
  handle('discovery-recommend', (ids, mode, count, useTaste) => discovery.recommend(ids, mode, count, { taste: useTaste === true }), 'main');
  handle('discovery-cancel', () => { discovery.cancel(); return true; }, 'main');
@@ -179,6 +251,27 @@ function registerDiscovery() {
  for (const action of ['info', 'save', 'check', 'remove']) {
   handle('discovery-token-' + action, value => discovery.credential(action, value), 'settings');
  }
+ const playlistCall = (name, ...args) => {
+  if (!playlistService) throw new Error('playlists-unavailable');
+  return playlistService[name](...args);
+ };
+ handle('playlists-list', () => playlistService ? playlistService.list()
+  : { available: false, auto: false, playlists: [], error: 'playlists-unavailable' }, 'main');
+ handle('playlist-get', id => playlistCall('get', id), 'main');
+ handle('playlist-version', (id, version) => playlistCall('version', id, version), 'main');
+ handle('playlist-create', value => playlistCall('create', value), 'main');
+ handle('playlist-rename', (id, value) => playlistCall('rename', id, value), 'main');
+ handle('playlist-delete', id => playlistCall('remove', id), 'main');
+ handle('playlist-update', id => playlistCall('update', id, { reason: 'manual' }), 'main');
+ handle('playlist-auto-get', () => playlistService ? playlistService.autoGet()
+  : { auto: false, error: 'playlists-unavailable' }, 'main');
+ handle('playlist-auto-set', enabled => playlistCall('autoSet', enabled), 'main');
+ handle('playlist-add-current', (id, track) => playlistCall('addCurrent', id, track), 'main');
+ handle('playlist-remove-item', (id, target) => playlistCall('removeItem', id, target), 'main');
+ handle('playlist-move-item', (id, from, to) => playlistCall('moveItem', id, from, to), 'main');
+ handle('playlist-set-override', (id, recordingId, action, position) =>
+  playlistCall('setOverride', id, recordingId, action, position), 'main');
+ handle('playlist-toggle-active', (id, enabled) => playlistCall('setActive', id, enabled), 'main');
  handle('music-graph-stats', () => musicGraph ? musicGraph.stats() : {
   available: false, schemaVersion: 0, file: 'music-graph.sqlite', dbSizeBytes: 0,
   counts: { artists: 0, recordings: 0, releaseGroups: 0, releases: 0, releaseTracks: 0, tags: 0, relations: 0, mappings: 0, ratings: 0, events: 0, localTracks: 0 },

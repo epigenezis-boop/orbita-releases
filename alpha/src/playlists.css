@@ -1,0 +1,500 @@
+/* Orbita 2.0 — Classic «Моя орбита». Cards plus the existing track rows. */
+#orbitPanel[hidden],
+#orbitToolbar[hidden],
+.orbitGrid[hidden],
+.orbitListActions button[hidden],
+.orbitBadge[hidden] {
+  display: none;
+}
+#orbitPanel {
+  min-width: 0;
+  margin: 20px 0 8px;
+}
+.orbitHead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--soft-edge);
+}
+.orbitHeadCopy {
+  min-width: 0;
+}
+#orbitHeading {
+  margin: 6px 0 4px;
+}
+#orbitLead {
+  max-width: 640px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.orbitHeadActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.orbitAuto {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.orbitAuto input {
+  margin: 0;
+  accent-color: var(--teal);
+}
+#orbitCreate {
+  min-height: 40px;
+  padding: 9px 15px;
+  font-size: 12px;
+  box-shadow: none;
+}
+#orbitStatus {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+#orbitStatus:empty {
+  display: none;
+}
+.orbitGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
+  gap: 14px;
+  margin: 18px 0 0;
+}
+.orbitCard {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--page), #000 25%);
+}
+.orbitCard.is-error {
+  border-color: color-mix(in srgb, var(--orange), transparent 45%);
+}
+.orbitCardTop {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+.orbitCover {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  overflow: hidden;
+  border: 1px solid var(--soft-edge);
+  border-radius: 9px;
+  background: linear-gradient(145deg, var(--surface2), var(--page));
+  color: var(--teal);
+  font-size: 22px;
+}
+.orbitCover .cover,
+.orbitCoverArt {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  object-fit: cover;
+}
+.orbitCardCopy {
+  min-width: 0;
+}
+.orbitCardName {
+  display: block;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orbitCardMeta {
+  display: block;
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orbitCardDescription {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.orbitBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 18px;
+}
+.orbitBadge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 999px;
+  background: var(--surface2);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.orbitBadge.is-type {
+  color: var(--cream);
+}
+.orbitBadge.is-ok {
+  color: var(--teal);
+  border-color: color-mix(in srgb, var(--teal), transparent 55%);
+}
+.orbitBadge.is-warning {
+  color: var(--orange);
+  border-color: color-mix(in srgb, var(--orange), transparent 50%);
+}
+.orbitBadge.is-error {
+  color: #efb0a0;
+  border-color: #947663;
+}
+.orbitBadge.is-muted {
+  color: var(--muted);
+}
+.orbitCardActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 2px;
+}
+.orbitCardActions > button {
+  min-height: 30px;
+  padding: 5px 9px;
+  border-color: var(--soft-edge);
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
+}
+.orbitCardActions > .orbitPlay {
+  border-color: var(--teal);
+  color: var(--cream);
+}
+.orbitCardMenu {
+  position: relative;
+  margin: 0 0 0 auto !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+.orbitCardMenu > summary {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--soft-edge);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  list-style: none;
+  cursor: pointer;
+}
+.orbitCardMenu > summary::-webkit-details-marker {
+  display: none;
+}
+.orbitCardMenu[open] > summary,
+.orbitCardMenu > summary:hover {
+  border-color: var(--teal);
+  background: var(--surface2);
+  color: var(--teal);
+}
+.orbitCardMenuPanel {
+  position: absolute;
+  top: 35px;
+  right: 0;
+  z-index: 24;
+  display: grid;
+  gap: 2px;
+  min-width: 184px;
+  padding: 5px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--surface2);
+  box-shadow: 0 14px 34px #0007;
+}
+.orbitCardMenuPanel button {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+}
+.orbitCardMenuPanel button:hover,
+.orbitCardMenuPanel button:focus-visible {
+  background: var(--surface);
+}
+.orbitEmpty {
+  grid-column: 1 / -1;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 30px 20px;
+  border: 1px dashed var(--soft-edge);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface), transparent 25%);
+  text-align: center;
+}
+.orbitEmpty strong {
+  color: var(--ink);
+}
+.orbitEmpty p {
+  max-width: 420px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.orbitEmptyIcon {
+  color: var(--teal);
+  font-size: 28px;
+}
+.orbitEmpty button {
+  margin-top: 5px;
+  box-shadow: none;
+}
+
+.orbitToolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--soft-edge);
+}
+.orbitBack {
+  padding: 6px 10px;
+  border-color: var(--soft-edge);
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
+}
+.orbitMeta {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.orbitMetaText {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.orbitListActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.orbitListActions button {
+  padding: 6px 10px;
+  border-color: var(--soft-edge);
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
+}
+#orbitDelete {
+  color: #efb0a0;
+  border-color: #947663;
+}
+
+.orbitDialog {
+  width: min(560px, calc(100vw - 30px));
+}
+.orbitDialog h2 {
+  margin: 12px 0 14px;
+}
+.orbitForm {
+  display: grid;
+  width: auto;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.orbitField {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.orbitField input,
+.orbitField textarea {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 8px;
+  background: var(--surface2);
+  color: var(--ink);
+  font: inherit;
+}
+.orbitField textarea {
+  min-height: 74px;
+  resize: vertical;
+}
+.orbitEditStatus {
+  min-height: 18px;
+  margin: 0;
+  color: #efb0a0;
+  font-size: 12px;
+}
+.orbitEditStatus:empty {
+  display: none;
+}
+.orbitDialogActions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.orbitDialogActions button {
+  padding: 9px 14px;
+  box-shadow: none;
+  font-size: 12px;
+}
+#orbitConfirmDelete {
+  color: #efb0a0;
+  border-color: #947663;
+}
+#orbitConfirmText {
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.orbitTrackLine {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.orbitChoiceList {
+  display: grid;
+  gap: 6px;
+  max-height: 260px;
+  margin: 10px 0;
+  overflow: auto;
+}
+.orbitChoice {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: none;
+  text-align: left;
+}
+.orbitChoice strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orbitChoice small {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.orbitHistoryList {
+  display: grid;
+  gap: 8px;
+  max-height: 320px;
+  margin: 10px 0;
+  overflow: auto;
+}
+.orbitHistoryRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.orbitHistoryCopy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.orbitHistoryCopy strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+.orbitHistoryCopy small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.orbitHistoryCopy .orbitBadge {
+  width: fit-content;
+  margin-top: 2px;
+}
+.orbitHistoryRow > button {
+  padding: 6px 10px;
+  border-color: var(--soft-edge);
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
+}
+
+@media (max-width: 1150px) {
+  .orbitGrid {
+    grid-template-columns: repeat(auto-fill, minmax(214px, 1fr));
+  }
+  .orbitListActions {
+    justify-content: flex-start;
+  }
+}
