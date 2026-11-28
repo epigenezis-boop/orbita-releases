@@ -374,3 +374,98 @@ body.settingsPage .tasteStatus {
 #playlistsDiagnosticsMinStatus:empty {
   display: none;
 }
+.albumsDiagnostics {
+  border-top: 1px solid var(--soft-edge);
+  margin: 14px 0 0;
+  padding-top: 12px;
+}
+.albumsDiagnostics h3 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  margin: 0 0 6px;
+  color: var(--ink);
+}
+.albumsDiagMeta,
+.albumsDiagHint,
+.albumsDiagStatus {
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.albumsDiagStats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 4px 18px;
+  margin: 8px 0;
+}
+.albumsDiagStats > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--soft-edge);
+  padding: 3px 0;
+}
+.albumsDiagStats dt {
+  min-width: 0;
+  color: var(--muted);
+}
+.albumsDiagStats dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.albumsDiagList {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+}
+.albumsDiagItem {
+  border: 1px solid var(--soft-edge);
+  border-radius: 8px;
+  background: var(--surface2);
+  padding: 8px 10px;
+}
+.albumsDiagHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0 0 3px;
+}
+.albumsDiagName {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.albumsDiagVersion {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.albumsDiagLine {
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.albumsDiagLine.is-error {
+  color: var(--orange);
+}
+.albumsDiagActions {
+  margin-top: 8px;
+}
+.albumsDiagActions button {
+  padding: 6px 12px;
+  font-size: 12px;
+}
+#albumsDiagnosticsMeta:empty,
+#albumsDiagnosticsHint:empty,
+#albumsDiagnosticsStatus:empty,
+#albumsDiagnosticsStats:empty,
+#albumsDiagnosticsList:empty {
+  display: none;
+}

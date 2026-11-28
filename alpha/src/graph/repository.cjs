@@ -173,6 +173,10 @@ class GraphRepository {
     const secondary = Array.isArray(value?.secondaryTypes)
       ? JSON.stringify(value.secondaryTypes.map(text).filter(Boolean)) : null;
     const firstDate = text(value?.firstReleaseDate || value?.first_release_date);
+    const artistCredit = text(value?.artistCredit ?? value?.artist_credit);
+    const disambiguation = text(value?.disambiguation);
+    const cover = text(value?.cover);
+    const source = text(value?.metadataSource ?? value?.metadata_source);
     const at = this.now();
     let row = id ? this.sql('SELECT id FROM release_group WHERE mbid = ?').get(id) : null;
     if (!row) {
@@ -183,13 +187,21 @@ class GraphRepository {
     if (row) {
       this.sql(`UPDATE release_group SET title = ?, title_key = ?, primary_type = ?,
         secondary_types = COALESCE(?, secondary_types),
-        first_release_date = COALESCE(NULLIF(?, ''), first_release_date), updated_at = ?
-        WHERE id = ?`).run(title, titleKey, primaryType, secondary, firstDate, at, row.id);
+        first_release_date = COALESCE(NULLIF(?, ''), first_release_date),
+        artist_credit = COALESCE(NULLIF(?, ''), artist_credit),
+        disambiguation = COALESCE(NULLIF(?, ''), disambiguation),
+        cover = COALESCE(NULLIF(?, ''), cover),
+        metadata_source = COALESCE(NULLIF(?, ''), metadata_source),
+        metadata_updated_at = CASE WHEN ? = '' THEN metadata_updated_at ELSE ? END,
+        updated_at = ? WHERE id = ?`).run(title, titleKey, primaryType, secondary, firstDate,
+        artistCredit, disambiguation, cover, source, source, at, at, row.id);
       return row.id;
     }
     const result = this.sql(`INSERT INTO release_group(mbid, title, title_key, primary_type, secondary_types,
-      first_release_date, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, title, titleKey, primaryType, secondary ?? '[]', firstDate, at, at);
+      first_release_date, artist_credit, disambiguation, cover, metadata_source, metadata_updated_at,
+      created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, title, titleKey, primaryType, secondary ?? '[]', firstDate, artistCredit,
+        disambiguation, cover, source, source ? at : '', at, at);
     return Number(result.lastInsertRowid);
   }
 
@@ -201,6 +213,12 @@ class GraphRepository {
     const date = text(value?.date);
     const country = text(value?.country);
     const status = text(value?.status);
+    const trackCount = integer(value?.trackCount ?? value?.track_count, 1);
+    const mediumCount = integer(value?.mediumCount ?? value?.medium_count, 1);
+    const totalDuration = integer(value?.totalDurationMs ?? value?.total_duration_ms, 1);
+    const edition = text(value?.edition).slice(0, 80);
+    const releaseType = text(value?.releaseType ?? value?.release_type).slice(0, 80);
+    const source = text(value?.metadataSource ?? value?.metadata_source);
     const at = this.now();
     let row = id ? this.sql('SELECT id FROM release WHERE mbid = ?').get(id) : null;
     if (!row) {
@@ -211,13 +229,23 @@ class GraphRepository {
     if (row) {
       this.sql(`UPDATE release SET title = ?, title_key = ?, release_group_id = COALESCE(?, release_group_id),
         date = COALESCE(NULLIF(?, ''), date), country = COALESCE(NULLIF(?, ''), country),
-        status = COALESCE(NULLIF(?, ''), status), updated_at = ? WHERE id = ?`)
-        .run(title, titleKey, groupId ?? null, date, country, status, at, row.id);
+        status = COALESCE(NULLIF(?, ''), status),
+        track_count = COALESCE(?, track_count), medium_count = COALESCE(?, medium_count),
+        total_duration_ms = COALESCE(?, total_duration_ms),
+        edition = COALESCE(NULLIF(?, ''), edition),
+        release_type = COALESCE(NULLIF(?, ''), release_type),
+        metadata_source = COALESCE(NULLIF(?, ''), metadata_source),
+        metadata_updated_at = CASE WHEN ? = '' THEN metadata_updated_at ELSE ? END,
+        updated_at = ? WHERE id = ?`)
+        .run(title, titleKey, groupId ?? null, date, country, status, trackCount, mediumCount,
+          totalDuration, edition, releaseType, source, source, at, at, row.id);
       return row.id;
     }
     const result = this.sql(`INSERT INTO release(mbid, release_group_id, title, title_key, date, country,
-      status, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, groupId ?? null, title, titleKey, date, country, status, at, at);
+      status, track_count, medium_count, total_duration_ms, edition, release_type, metadata_source,
+      metadata_updated_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, groupId ?? null, title, titleKey, date, country, status, trackCount, mediumCount,
+        totalDuration, edition, releaseType, source, source ? at : '', at, at);
     return Number(result.lastInsertRowid);
   }
 
@@ -229,14 +257,20 @@ class GraphRepository {
     if (!releaseId || !recordingId || !medium || !position) return null;
     const at = this.now();
     const result = this.sql(`INSERT INTO release_track(release_id, recording_id, medium_position,
-      track_position, title, duration_ms, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+      track_position, title, duration_ms, artist_credit, track_total, medium_total,
+      created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(release_id, medium_position, track_position) DO UPDATE SET
         recording_id = excluded.recording_id,
         title = COALESCE(NULLIF(excluded.title, ''), release_track.title),
         duration_ms = COALESCE(excluded.duration_ms, release_track.duration_ms),
+        artist_credit = COALESCE(NULLIF(excluded.artist_credit, ''), release_track.artist_credit),
+        track_total = COALESCE(excluded.track_total, release_track.track_total),
+        medium_total = COALESCE(excluded.medium_total, release_track.medium_total),
         updated_at = excluded.updated_at
       RETURNING id`).get(releaseId, recordingId, medium, position, text(value?.title),
-      integer(value?.durationMs, 1), at, at);
+      integer(value?.durationMs, 1), text(value?.artistCredit ?? value?.artist_credit),
+      integer(value?.trackTotal ?? value?.track_total, 1),
+      integer(value?.mediumTotal ?? value?.medium_total, 1), at, at);
     return result?.id ?? null;
   }
 

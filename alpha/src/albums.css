@@ -1,0 +1,564 @@
+/* Orbita 2.0 — Classic album shelf. Musical metadata only. */
+
+#albumPanel[hidden],
+#orbitAlbums[hidden],
+.albumEmpty[hidden] {
+  display: none;
+}
+
+.orbitAlbums {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  margin: 26px 0 0;
+  min-width: 0;
+}
+
+.albumShelfTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--soft-edge);
+}
+
+.albumSectionTitle {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: .02em;
+}
+
+.albumTopTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.albumAuto {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.albumAuto input {
+  margin: 0;
+  accent-color: var(--teal);
+}
+
+.albumRefresh,
+.albumRefreshAll,
+.albumCancel {
+  min-height: 34px;
+  padding: 6px 11px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.albumRefresh:hover,
+.albumRefreshAll:hover,
+.albumCancel:hover {
+  border-color: color-mix(in srgb, var(--teal), transparent 25%);
+  background: var(--surface2);
+}
+
+.albumStatus {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.albumShelf {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface), transparent 18%);
+}
+
+.albumShelfHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 2px 12px;
+}
+
+.albumShelfHead h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: .02em;
+}
+
+.albumShelfTools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.albumRow {
+  display: flex;
+  gap: 13px;
+  overflow-x: auto;
+  padding: 2px 2px 8px;
+  scroll-snap-type: x proximity;
+}
+
+.albumShelf.is-featured .albumRow {
+  overflow: visible;
+}
+
+.albumRow::-webkit-scrollbar {
+  height: 8px;
+}
+
+.albumRow::-webkit-scrollbar-thumb {
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--teal), transparent 55%);
+}
+
+.albumCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 0 176px;
+  width: 176px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--page), #000 25%);
+  cursor: pointer;
+  scroll-snap-align: start;
+  transition: border-color .15s, background .15s, transform .15s;
+}
+
+.albumCard.is-large {
+  flex: 1 1 560px;
+  width: auto;
+  max-width: 720px;
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+  padding: 14px;
+}
+
+.albumCard:hover {
+  border-color: color-mix(in srgb, var(--teal), transparent 25%);
+  background: var(--surface2);
+}
+
+.albumCard:active {
+  transform: translateY(1px);
+}
+
+.albumCard:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 3px;
+}
+
+.albumCover {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid var(--soft-edge);
+  border-radius: 9px;
+  background: linear-gradient(145deg, var(--surface2), var(--page));
+  color: var(--teal);
+  font-size: 26px;
+}
+
+.albumCover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.albumCover.is-large {
+  min-width: 180px;
+}
+
+.albumCardCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.albumTitle {
+  font-size: 13px;
+  line-height: 1.3;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.albumCard.is-large .albumTitle {
+  font-size: clamp(20px, 2.4vw, 30px);
+  line-height: 1.15;
+  -webkit-line-clamp: 3;
+}
+
+.albumArtist,
+.albumMeta {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.albumCard.is-large .albumArtist {
+  font-size: 14px;
+  white-space: normal;
+}
+
+.albumArtist .artistLink,
+.albumHeroArtist .artistLink {
+  color: var(--text);
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.albumArtist .artistLink:hover,
+.albumHeroArtist .artistLink:hover {
+  color: var(--teal);
+  text-decoration: underline;
+}
+
+.albumCardActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.albumCard.is-large .albumCardActions {
+  grid-column: 2;
+}
+
+.albumPlay {
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--teal), transparent 35%);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--teal), transparent 86%);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.albumPlay:hover {
+  background: color-mix(in srgb, var(--teal), transparent 70%);
+}
+
+.albumFav {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--soft-edge);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.albumFav.is-on {
+  color: var(--orange);
+  border-color: color-mix(in srgb, var(--orange), transparent 45%);
+}
+
+.albumMenu {
+  position: relative;
+}
+
+.albumMenu > summary {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  list-style: none;
+  border: 1px solid var(--soft-edge);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.albumMenu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.albumMenuPanel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  padding: 5px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 30px color-mix(in srgb, #000, transparent 45%);
+}
+
+.albumMenuPanel button {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.albumMenuPanel button:hover {
+  background: var(--surface2);
+}
+
+.albumEmpty {
+  margin: 6px 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* Album page */
+
+#albumPanel {
+  min-width: 0;
+  margin: 20px 0 40px;
+  animation: albumFade .18s ease-out;
+}
+
+@keyframes albumFade {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.albumPageHead {
+  margin-bottom: 16px;
+}
+
+.albumBack {
+  min-height: 36px;
+  padding: 7px 12px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.albumBack:hover {
+  border-color: color-mix(in srgb, var(--teal), transparent 25%);
+  background: var(--surface2);
+}
+
+.albumHero {
+  display: grid;
+  grid-template-columns: minmax(200px, 320px) minmax(0, 1fr);
+  align-items: end;
+  gap: clamp(18px, 4vw, 42px);
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--soft-edge);
+}
+
+.albumHeroCover {
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid var(--soft-edge);
+  border-radius: 14px;
+  background: linear-gradient(145deg, var(--surface2), var(--page));
+  box-shadow: 0 18px 40px color-mix(in srgb, #000, transparent 62%);
+}
+
+.albumHeroCover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.albumHeroCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.albumHeroCopy h1 {
+  margin: 0;
+  font-size: clamp(26px, 4vw, 46px);
+  line-height: 1.05;
+  letter-spacing: -.02em;
+}
+
+.albumHeroArtist {
+  color: var(--muted);
+  font-size: clamp(14px, 1.8vw, 19px);
+}
+
+.albumHeroMeta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: .03em;
+  text-transform: none;
+}
+
+.albumNotice {
+  margin: 2px 0 0;
+  color: var(--orange);
+  font-size: 12px;
+}
+
+.albumHeroActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 5px;
+}
+
+.albumTrackList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 18px;
+}
+
+.albumDiscTitle {
+  margin: 18px 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+
+.albumTrackRow {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.albumTrackRow:hover {
+  background: var(--surface2);
+  border-color: var(--soft-edge);
+}
+
+.albumTrackRow:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 1px;
+}
+
+.albumTrackRow.is-unavailable {
+  opacity: .45;
+  cursor: default;
+}
+
+.albumTrackNumber {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.albumTrackCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.albumTrackCopy strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.albumTrackCopy small {
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.albumTrackCopy .artistLink {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.albumTrackCopy .artistLink:hover {
+  color: var(--teal);
+  text-decoration: underline;
+}
+
+.albumTrackDuration {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+@media (max-width: 720px) {
+  .albumCard.is-large {
+    grid-template-columns: 1fr;
+  }
+  .albumCard.is-large .albumCardActions {
+    grid-column: auto;
+  }
+  .albumHero {
+    grid-template-columns: 1fr;
+  }
+  .albumHeroCover {
+    max-width: 280px;
+  }
+  .albumCard {
+    flex-basis: 154px;
+    width: 154px;
+  }
+}

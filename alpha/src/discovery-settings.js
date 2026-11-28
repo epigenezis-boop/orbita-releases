@@ -742,14 +742,286 @@
     }
   }
 
+  const alDiagTitle = $('albumsDiagnosticsTitle');
+  const alDiagMeta = $('albumsDiagnosticsMeta');
+  const alDiagStats = $('albumsDiagnosticsStats');
+  const alDiagList = $('albumsDiagnosticsList');
+  const alDiagHint = $('albumsDiagnosticsHint');
+  const alDiagStatus = $('albumsDiagnosticsStatus');
+  const alDiagRefresh = $('albumsDiagnosticsRefresh');
+  const alDiagResultCopy = {
+    updated: ['обновлено', 'updated'],
+    kept: ['сохранена прошлая версия', 'previous version kept'],
+    'no-candidates': ['нет кандидатов', 'no candidates'],
+    'no-full-edition': ['нет полного издания', 'no full edition'],
+    'below-minimum': ['ниже минимума', 'below minimum'],
+    failed: ['ошибка', 'failed'],
+    error: ['ошибка', 'error'],
+    cancelled: ['отменено', 'cancelled'],
+    skipped: ['пропущено', 'skipped']
+  };
+  const alDiagRunReasonCopy = {
+    manual: ['вручную', 'manual'],
+    schedule: ['по расписанию', 'scheduled'],
+    startup: ['при запуске', 'at startup'],
+    auto: ['автоматически', 'automatic']
+  };
+  const alDiagAvailabilityCopy = {
+    full: ['полные', 'full'],
+    partial: ['частичные', 'partial'],
+    unconfirmed: ['не подтверждены', 'unconfirmed'],
+    unavailable: ['недоступны', 'unavailable']
+  };
+  const alDiagRejectCopy = {
+    'not-found': ['не найдено в каталоге', 'not found in catalog'],
+    'unavailable': ['недоступно в Звуке', 'unavailable in Zvuk'],
+    'network': ['ошибка сети', 'network error'],
+    'metadata': ['не хватает метаданных', 'missing metadata'],
+    'no-full-edition': ['нет полного издания', 'no full edition'],
+    'artist': ['не совпал исполнитель', 'artist mismatch'],
+    'title': ['не совпало название', 'title mismatch'],
+    'edition': ['другое издание', 'different edition'],
+    'track-list': ['не совпал состав', 'track-list mismatch'],
+    'ambiguous': ['неоднозначное совпадение', 'ambiguous match'],
+    'same-artist': ['лимит на исполнителя', 'same-artist limit'],
+    'same-genre': ['лимит на жанр', 'same-genre limit'],
+    'internal': ['внутренняя ошибка', 'internal error']
+  };
+  let alDiag = null;
+  let alDiagBusy = false;
+  let alDiagCode = '';
+
+  function alDiagStat(label, value) {
+    const row = document.createElement('div');
+    const name = document.createElement('dt');
+    name.textContent = label;
+    const amount = document.createElement('dd');
+    amount.textContent = value;
+    row.append(name, amount);
+    return row;
+  }
+
+  function alDiagLine(text, isError) {
+    const line = document.createElement('p');
+    line.className = isError ? 'albumsDiagLine is-error' : 'albumsDiagLine';
+    line.textContent = text;
+    return line;
+  }
+
+  function alDiagSplit(source) {
+    const parts = [];
+    for (const key of Object.keys(alDiagAvailabilityCopy)) {
+      const count = diagNumber(source?.[key]);
+      if (!count) continue;
+      const copy = alDiagAvailabilityCopy[key];
+      parts.push(pair(copy[0], copy[1]) + ' ' + graphInt(count));
+    }
+    return parts.join(' · ');
+  }
+
+  function alDiagReasons(errors) {
+    const repeats = new Map();
+    const parts = [];
+    for (const entry of Array.isArray(errors) ? errors : []) {
+      const raw = typeof entry === 'string'
+        ? entry
+        : entry && typeof entry === 'object'
+          ? String(entry.code || entry.error || entry.message || '')
+          : '';
+      const text = raw.trim();
+      if (!text) continue;
+      const rejected = /^album-rejected:([a-z-]+):(\d+)$/i.exec(text);
+      if (rejected) {
+        const key = rejected[1].toLowerCase();
+        const copy = alDiagRejectCopy[key];
+        const label = copy ? pair(copy[0], copy[1]) : diagShort(key, 32);
+        parts.push(label + ': ' + graphInt(Number(rejected[2]) || 0));
+        continue;
+      }
+      const first = text.split(':')[0].trim().toLowerCase();
+      const code = /^[a-z][a-z0-9._-]{0,39}$/.test(first) ? first : 'internal';
+      repeats.set(code, (repeats.get(code) || 0) + 1);
+    }
+    for (const [code, count] of repeats) {
+      const copy = alDiagRejectCopy[code];
+      const label = copy ? pair(copy[0], copy[1]) : diagShort(code, 32);
+      parts.push(count > 1 ? label + ' ×' + graphInt(count) : label);
+    }
+    const shown = parts.slice(0, 6);
+    if (parts.length > shown.length) shown.push('…');
+    return shown.join(' · ');
+  }
+
+  function alDiagUpdatedAt() {
+    let latest = 0;
+    let source = '';
+    for (const shelf of Array.isArray(alDiag?.shelves) ? alDiag.shelves : []) {
+      if (!shelf || typeof shelf !== 'object') continue;
+      const candidates = [shelf.updatedAt, shelf.version?.createdAt, shelf.lastRun?.finishedAt];
+      for (const value of candidates) {
+        const date = value ? new Date(value) : null;
+        if (!date || Number.isNaN(date.getTime())) continue;
+        if (date.getTime() > latest) {
+          latest = date.getTime();
+          source = value;
+        }
+      }
+    }
+    return graphDate(source);
+  }
+
+  function alDiagItem(shelf) {
+    const item = document.createElement('div');
+    item.className = 'albumsDiagItem';
+    const version = shelf.version && typeof shelf.version === 'object' ? shelf.version : null;
+    const run = shelf.lastRun && typeof shelf.lastRun === 'object' ? shelf.lastRun : null;
+    const head = document.createElement('p');
+    head.className = 'albumsDiagHead';
+    const name = document.createElement('span');
+    name.className = 'albumsDiagName';
+    name.textContent = diagShort(shelf.name, 80)
+      || diagShort(shelf.systemKey, 40)
+      || '#' + graphInt(shelf.id);
+    const versionNode = document.createElement('span');
+    versionNode.className = 'albumsDiagVersion';
+    const current = diagNumber(shelf.currentVersion);
+    const created = graphDate(version?.createdAt);
+    versionNode.textContent = current !== null
+      ? 'v' + graphInt(current) + (created ? ' · ' + created : '')
+      : pair('версии нет', 'no version yet');
+    head.append(name, versionNode);
+    item.append(head);
+
+    const count = diagNumber(version?.itemCount) ?? (Array.isArray(shelf.items) ? shelf.items.length : 0);
+    const split = alDiagSplit({
+      full: version?.fullCount,
+      partial: version?.partialCount,
+      unconfirmed: version?.unconfirmedCount
+    });
+    item.append(alDiagLine(
+      pair('Альбомов: ', 'Albums: ') + graphInt(count)
+      + (split ? ' · ' + split : '')
+    ));
+
+    if (run) {
+      const resultKey = String(run.result || '').toLowerCase();
+      const resultCopy = alDiagResultCopy[resultKey];
+      const when = graphDate(run.finishedAt) || graphDate(run.startedAt);
+      const reasonCopy = alDiagRunReasonCopy[String(run.reason || '').toLowerCase()];
+      const reason = reasonCopy ? pair(reasonCopy[0], reasonCopy[1]) : diagShort(run.reason, 24);
+      const line = [pair('Последний запуск: ', 'Last run: ') + (resultCopy ? pair(resultCopy[0], resultCopy[1]) : (diagShort(run.result, 20) || '—'))];
+      if (when) line.push(when);
+      if (reason) line.push(reason);
+      item.append(alDiagLine(line.join(' · '), resultKey === 'failed' || resultKey === 'error' || resultKey === 'cancelled'));
+
+      const candidates = diagNumber(run.candidates);
+      const matched = diagNumber(run.matched);
+      if (candidates !== null || matched !== null) {
+        const share = diagPercent(matched, candidates);
+        item.append(alDiagLine(
+          pair('Кандидатов: ', 'Candidates: ') + graphInt(candidates ?? 0)
+          + pair(' · совпало: ', ' · matched: ') + graphInt(matched ?? 0)
+          + (share ? ' (' + share + ')' : '')
+        ));
+      }
+      const reasons = alDiagReasons(run.errors);
+      if (reasons) item.append(alDiagLine(pair('Причины: ', 'Reasons: ') + reasons, true));
+    } else {
+      item.append(alDiagLine(pair('Запусков ещё не было', 'No runs yet')));
+    }
+
+    if (version?.error) {
+      item.append(alDiagLine(pair('Ошибка версии: ', 'Version error: ') + graphCode(version.error), true));
+    }
+    const updated = graphDate(shelf.updatedAt) || created;
+    if (updated) item.append(alDiagLine(pair('Обновлено: ', 'Updated: ') + updated));
+    return item;
+  }
+
+  function renderAlbumsDiagnostics() {
+    const available = Boolean(alDiag) && alDiag.available === true && !alDiagCode;
+    const stats = (available && alDiag.stats && typeof alDiag.stats === 'object') ? alDiag.stats : {};
+    const settings = (available && alDiag.settings && typeof alDiag.settings === 'object') ? alDiag.settings : {};
+    const availability = stats.availability && typeof stats.availability === 'object' ? stats.availability : {};
+    alDiagTitle.textContent = pair('Альбомы Discovery', 'Album Discovery');
+    alDiagRefresh.textContent = alDiagBusy ? pair('Обновляю…', 'Refreshing…') : pair('Обновить', 'Refresh');
+    alDiagRefresh.disabled = alDiagBusy;
+    alDiagMeta.textContent = '';
+    alDiagStats.replaceChildren();
+    alDiagList.replaceChildren();
+    alDiagHint.textContent = '';
+    if (available) {
+      const meta = [settings.auto === true ? pair('автообновление включено', 'auto on') : pair('автообновление выключено', 'auto off')];
+      if (diagNumber(stats.versions) !== null) meta.push(pair('версий: ', 'versions: ') + graphInt(stats.versions));
+      if (diagNumber(stats.completedSessions) !== null) meta.push(pair('сессий завершено: ', 'sessions completed: ') + graphInt(stats.completedSessions));
+      if (diagNumber(stats.mappedGroups) !== null) {
+        meta.push(pair('сопоставлено с Звуком: ', 'matched in Zvuk: ') + graphInt(stats.mappedGroups) + ' / ' + graphInt(stats.mappedReleases));
+      }
+      alDiagMeta.textContent = meta.join(' · ');
+
+      const updated = alDiagUpdatedAt();
+      alDiagStats.append(
+        alDiagStat(pair('Опознано альбомов', 'Identified albums'), graphInt(stats.releaseGroups)),
+        alDiagStat(pair('Издания', 'Editions'), graphInt(stats.releases)),
+        alDiagStat(pair('Треки изданий', 'Release tracks'), graphInt(stats.releaseTracks)),
+        alDiagStat(pair('Треки с позициями', 'Positioned tracks'), graphInt(stats.positionedTracks)),
+        alDiagStat(pair('В избранном', 'Favorites'), graphInt(stats.favorites)),
+        alDiagStat(pair('Доступность: полные', 'Availability: full'), graphInt(availability.full)),
+        alDiagStat(pair('Доступность: частичные', 'Availability: partial'), graphInt(availability.partial)),
+        alDiagStat(pair('Доступность: без подтверждения', 'Availability: unconfirmed'), graphInt(availability.unconfirmed)),
+        alDiagStat(pair('Доступность: недоступные', 'Availability: unavailable'), graphInt(availability.unavailable)),
+        alDiagStat(pair('Прослушивания альбомов', 'Album plays'), graphInt(stats.albumPlays)),
+        alDiagStat(pair('Дослушано полностью', 'Completed albums'), graphInt(stats.albumCompletes)),
+        alDiagStat(pair('Дослушано частично', 'Partial albums'), graphInt(stats.albumPartials)),
+        alDiagStat(pair('Последнее обновление', 'Last update'), updated || '—')
+      );
+
+      const shelves = Array.isArray(alDiag.shelves) ? alDiag.shelves : [];
+      for (const shelf of shelves) {
+        if (!shelf || typeof shelf !== 'object') continue;
+        alDiagList.append(alDiagItem(shelf));
+      }
+      if (!alDiagList.childElementCount) {
+        alDiagHint.textContent = pair('Подборки альбомов ещё не созданы.', 'No album shelves yet.');
+      }
+    } else if (!alDiagCode) {
+      alDiagHint.textContent = pair('Диагностика альбомов недоступна.', 'Album diagnostics are unavailable.');
+    }
+    if (alDiagBusy) alDiagStatus.textContent = pair('Обновляю диагностику альбомов…', 'Refreshing album diagnostics…');
+    else if (alDiagCode) alDiagStatus.textContent = pair('Не удалось загрузить диагностику', 'Could not load diagnostics') + ' · ' + alDiagCode;
+    else alDiagStatus.textContent = '';
+  }
+
+  async function loadAlbumsDiagnostics() {
+    if (alDiagBusy) return;
+    alDiagBusy = true;
+    alDiagCode = '';
+    renderAlbumsDiagnostics();
+    try {
+      const data = await call('albums-diagnostics');
+      alDiag = data && typeof data === 'object' ? data : null;
+      if (!alDiag || alDiag.available !== true) {
+        const code = alDiag && alDiag.error ? graphCode(alDiag.error) : '';
+        alDiagCode = code === 'albums-unavailable' ? '' : code;
+      }
+    } catch (cause) {
+      alDiag = null;
+      alDiagCode = graphCode(cause);
+    } finally {
+      alDiagBusy = false;
+      renderAlbumsDiagnostics();
+    }
+  }
+
   async function refreshAll() {
-    if (graphBusy || tasteBusy || plDiagBusy) return;
-    await Promise.all([loadGraph(), loadTaste(), loadPlaylistsDiagnostics()]);
+    if (graphBusy || tasteBusy || plDiagBusy || alDiagBusy) return;
+    await Promise.all([loadGraph(), loadTaste(), loadPlaylistsDiagnostics(), loadAlbumsDiagnostics()]);
   }
 
   graphRefresh.onclick = () => { void refreshAll(); };
   graphClear.onclick = () => { void clearGraphCache(); };
   plDiagRefresh.onclick = () => { void loadPlaylistsDiagnostics(); };
+  alDiagRefresh.onclick = () => { void loadAlbumsDiagnostics(); };
   plDiagMinSave.onclick = () => { void savePlaylistMin(); };
   plDiagMin.addEventListener('input', () => {
     plDiagMinTouched = true;
@@ -765,9 +1037,11 @@
     renderGraph();
     renderTaste();
     renderPlaylistsDiagnostics();
+    renderAlbumsDiagnostics();
   });
   void loadGraph();
   void loadTaste();
   void loadPlaylistsDiagnostics();
+  void loadAlbumsDiagnostics();
   void attempt('info');
 })();

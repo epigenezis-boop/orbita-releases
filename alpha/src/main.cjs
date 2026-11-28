@@ -12,6 +12,9 @@ const {createPlaylistEngine}=require('./playlists/engine.cjs');
 const {createPlaylistProvider}=require('./playlists/provider.cjs');
 const {createPlaylistScheduler}=require('./playlists/scheduler.cjs');
 const {createPlaylistService}=require('./playlists/index.cjs');
+const {createAlbumProvider}=require('./albums/provider.cjs');
+const {createAlbumEngine}=require('./albums/engine.cjs');
+const {createAlbumService}=require('./albums/service.cjs');
 // Alpha owns its profile and instance lock independently of the installed stable edition.
 const profileData=path.join(app.getPath('appData'),'orbita-player-alpha');fs.mkdirSync(profileData,{recursive:true});app.setPath('userData',profileData);app.setPath('sessionData',profileData);app.setName('Orbita Alpha');
 if(process.platform==='win32')app.setAppUserModelId('Orbita.Player.Alpha');
@@ -21,7 +24,7 @@ const {LocalLibrary}=require('./local-library.cjs');const {MediaBroker}=require(
 protocol.registerSchemesAsPrivileged([{scheme:'volna-media',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}}]);
 const diagnostics=new (require('./diagnostics.cjs').Diagnostics)();let localLibrary,media,loudnessStore,playbackStore,streamGeneration=0,streamRequests;
 const authChildren=new Set();
-let updates;let discovery;let settingsWindow;let win,auth,web,api,tray,mini,modes,playerState={paused:true,volume:.7,time:0,duration:0},quitting=false;let lastMiniCover;let musicGraph,playbackTracker,taste,playlistDiscovery,playlistService,playlistScheduler;
+let updates;let discovery;let settingsWindow;let win,auth,web,api,tray,mini,modes,playerState={paused:true,volume:.7,time:0,duration:0},quitting=false;let lastMiniCover;let musicGraph,playbackTracker,taste,playlistDiscovery,playlistService,playlistScheduler,albumService,albumScheduler;
 function sendMiniState(force=false){if(!mini||mini.isDestroyed())return;const packet={...playerState};if(!force&&packet.cover===lastMiniCover)delete packet.cover;else lastMiniCover=packet.cover;mini.webContents.send('widget-state',packet);}
 const widgetUI=pathToFileURL(path.join(__dirname,'widget.html')).href;const ui=pathToFileURL(path.join(__dirname,'index.html')).href;
 const vault=()=>path.join(app.getPath('userData'),'account.bin');
@@ -75,7 +78,7 @@ app.whenReady().then(async()=>{
  modes=installWindowModes(win,mini,{isQuitting:()=>quitting,requestState:()=>{win.webContents.send('state-request');sendMiniState(true);},position:positionWidget});
  handle('widget-get',()=>widgetPrefs.snapshot());
  handle('widget-set',value=>{widgetPrefs.set(value);mini.setAlwaysOnTop(widgetPrefs.value.alwaysOnTop);if(placed)widgetPrefs.saveBounds(mini.getBounds());return widgetPrefs.snapshot();});
- ipcMain.on('player-state',(e,s)=>{if(quitting||win.isDestroyed()||mini.isDestroyed())return;if(e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||e.senderFrame.url!==ui||!s||typeof s!=='object')return;const number=(v,max)=>typeof v==='number'&&Number.isFinite(v)?Math.max(0,Math.min(v,max)):0;const cover=s.cover===undefined?playerState.cover:typeof s.cover==='string'&&s.cover.length<1500000&&(/^(https:\/\/|volna-media:\/\/cover\/[a-f0-9]{64}$|data:image\/(jpeg|png|webp);base64,)/.test(s.cover))?s.cover:'';playerState={trackId:typeof s.trackId==='string'&&/^(?:local-[\w-]+|\d{1,24})$/.test(s.trackId)?s.trackId:'',canLike:s.canLike===true,liked:s.liked===true,likePending:s.likePending===true,title:String(s.title||'').slice(0,500),artist:String(s.artist||'').slice(0,500),paused:!!s.paused,time:number(s.time,1e8),duration:number(s.duration,1e8),volume:number(s.volume,1),cover};playbackTracker?.update({...s,trackId:playerState.trackId,title:playerState.title,artist:playerState.artist,paused:playerState.paused,time:playerState.time,duration:playerState.duration});if(mini.isVisible())sendMiniState();});
+ ipcMain.on('player-state',(e,s)=>{if(quitting||win.isDestroyed()||mini.isDestroyed())return;if(e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||e.senderFrame.url!==ui||!s||typeof s!=='object')return;const number=(v,max)=>typeof v==='number'&&Number.isFinite(v)?Math.max(0,Math.min(v,max)):0;const cover=s.cover===undefined?playerState.cover:typeof s.cover==='string'&&s.cover.length<1500000&&(/^(https:\/\/|volna-media:\/\/cover\/[a-f0-9]{64}$|data:image\/(jpeg|png|webp);base64,)/.test(s.cover))?s.cover:'';playerState={trackId:typeof s.trackId==='string'&&/^(?:local-[\w-]+|\d{1,24})$/.test(s.trackId)?s.trackId:'',canLike:s.canLike===true,liked:s.liked===true,likePending:s.likePending===true,title:String(s.title||'').slice(0,500),artist:String(s.artist||'').slice(0,500),albumKey:/^\d{1,15}$/.test(String(s.albumKey||''))?String(s.albumKey):'',albumTrackIndex:Number.isSafeInteger(s.albumTrackIndex)&&s.albumTrackIndex>=0?s.albumTrackIndex:0,albumTrackCount:Number.isSafeInteger(s.albumTrackCount)&&s.albumTrackCount>0?s.albumTrackCount:0,paused:!!s.paused,time:number(s.time,1e8),duration:number(s.duration,1e8),volume:number(s.volume,1),cover};playbackTracker?.update({...s,trackId:playerState.trackId,title:playerState.title,artist:playerState.artist,paused:playerState.paused,time:playerState.time,duration:playerState.duration});try{if(albumService&&playerState.albumKey&&!playerState.paused)albumService.startSession({releaseGroupId:playerState.albumKey,trackTotal:playerState.albumTrackCount});albumService?.notePlayerState({trackId:playerState.trackId,albumKey:playerState.albumKey,albumTrackIndex:playerState.albumTrackIndex,albumTrackCount:playerState.albumTrackCount,paused:playerState.paused,time:playerState.time,duration:playerState.duration});}catch{}if(mini.isVisible())sendMiniState();});
  ipcMain.on('player-spectrum',(e,levels)=>{if(quitting||win.isDestroyed()||mini.isDestroyed()||!mini.isVisible())return;if(e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||e.senderFrame.url!==ui||!Array.isArray(levels)||levels.length!==24||!levels.every(n=>Number.isInteger(n)&&n>=0&&n<=255))return;mini.webContents.send('widget-spectrum',levels);});
  ipcMain.on('widget-action',(e,p)=>{if(quitting||win.isDestroyed()||mini.isDestroyed())return;if(e.sender!==mini.webContents||e.senderFrame!==mini.webContents.mainFrame||e.senderFrame.url!==widgetUI||!p)return;if(p.action==='expand'){modes.showMain();return;}if(p.action==='hide'){modes.hideAll();return;}if(p.action==='like'){if(playerState.canLike&&!playerState.likePending&&p.value===playerState.trackId)win.webContents.send('media',{action:'like',trackId:p.value});return;}if(['toggle','prev','next'].includes(p.action))win.webContents.send('media',{action:p.action});else if(['seek','volume'].includes(p.action)&&typeof p.value==='number'&&Number.isFinite(p.value)&&p.value>=0&&p.value<=1)win.webContents.send('media',{action:p.action,value:p.value});});
  mini.webContents.on('did-finish-load',()=>{sendMiniState(true);mini.webContents.send('theme',theme);});
@@ -108,11 +111,11 @@ app.whenReady().then(async()=>{
  handle('connect',async(token)=>{if(token!==undefined&&(typeof token!=='string'||token.length<10||token.length>4096||/[\r\n]/.test(token)))throw new Error(i18n.t('Неверный формат токена'));diagnostics.add('account-operation',{stage:token===undefined?'connect-site':'connect-manual'});const p=await accountSession.connect(token);if(auth)auth.close();return p;});
  handle('restore',()=>{diagnostics.add('account-operation',{stage:'restore'});return accountSession.restore();});
  handle('logout',()=>accountSession.logout());
- handle('wave',settings=>api.wave(settings));handle('collection',()=>api.collection());handle('tracks',ids=>api.tracks(ids));handle('playlists',ids=>api.playlists(ids));handle('playlist',(id,offset)=>api.playlist(id,offset));handle('search',(q,cursor)=>api.search(q,cursor));handle('artist',(id,offset)=>api.artist(id,offset));handle('album',id=>api.album(id));handle('stream',async(id,quality)=>{const generation=++streamGeneration;media.stopRemote();const stream=await streamRequests.request(id,quality);if(generation!==streamGeneration)throw Error(i18n.t('[PLAYBACK_SUPERSEDED] Выбран другой трек'));return {url:media.issue(stream.url,{expire:stream.expire,renew:async()=>{if(generation!==streamGeneration)throw Error('Superseded');const refreshed=await streamRequests.request(id,quality);if(generation!==streamGeneration)throw Error('Superseded');return refreshed;}}),quality:stream.quality,requested:stream.requested};});
+ handle('wave',settings=>api.wave(settings));handle('collection',()=>api.collection());handle('tracks',ids=>api.tracks(ids));handle('playlists',ids=>api.playlists(ids));handle('playlist',(id,offset)=>api.playlist(id,offset));handle('search',(q,cursor)=>api.search(q,cursor));handle('artist',(id,offset)=>api.artist(id,offset));handle('artistAlbums',(id,offset)=>api.artistAlbums(id,offset));handle('album',id=>api.album(id));handle('stream',async(id,quality)=>{const generation=++streamGeneration;media.stopRemote();const stream=await streamRequests.request(id,quality);if(generation!==streamGeneration)throw Error(i18n.t('[PLAYBACK_SUPERSEDED] Выбран другой трек'));return {url:media.issue(stream.url,{expire:stream.expire,renew:async()=>{if(generation!==streamGeneration)throw Error('Superseded');const refreshed=await streamRequests.request(id,quality);if(generation!==streamGeneration)throw Error('Superseded');return refreshed;}}),quality:stream.quality,requested:stream.requested};});
  handle('local-list',()=>localLibrary.list());handle('local-stream',id=>{streamRequests.cancelPending();streamGeneration++;media.stopRemote();return media.local(id);});handle('local-remove',async id=>{if(typeof id!=='string')throw Error(i18n.t('Некорректный трек'));const items=await localLibrary.remove(id);try{musicGraph?.syncLocalLibrary(items);}catch{}return items;});
  handle('local-add',async(kind)=>{if(!['files','folder'].includes(kind))throw Error(i18n.t('Некорректный выбор'));if(localLibrary.busy)throw Error(i18n.t('Дождитесь завершения добавления.'));const result=await dialog.showOpenDialog(win,{title:kind==='folder'?i18n.t('Выберите папку с музыкой'):i18n.t('Выберите аудиофайлы'),properties:kind==='folder'?['openDirectory']:['openFile','multiSelections'],filters:kind==='files'?[{name:i18n.t('Музыка'),extensions:['mp3','flac','wav','ogg','opus','m4a','aac','webm']}]:[]});if(result.canceled)return null;const added=await localLibrary.add(result.filePaths);try{musicGraph?.syncLocalLibrary(added.items);}catch{}return added;});
 });
-app.on('before-quit',()=>{updates?.stop();discovery?.cancel();playlistService?.stop();playbackTracker?.stop();try{playbackStore?.finish(playerState);}catch{}try{musicGraph?.close();}catch{}quitting=true;});app.on('window-all-closed',()=>app.quit());
+app.on('before-quit',()=>{updates?.stop();discovery?.cancel();playlistService?.stop();albumService?.stop();playbackTracker?.stop();try{playbackStore?.finish(playerState);}catch{}try{musicGraph?.close();}catch{}quitting=true;});app.on('window-all-closed',()=>app.quit());
 
 }
 
@@ -158,6 +161,15 @@ function registerDiscovery() {
   return crypto.createHash('sha256').update(String(identity)).digest('hex').slice(0, 24);
  };
  const providers = createProviders(network.fetch.bind(network), { cache: musicGraph?.cache });
+ // One heavy generation at a time across playlists and albums. User-triggered
+ // playlist generation is serialized by its service; this gate covers the two
+ // background schedulers so they cannot compete for MusicBrainz/Zvuk.
+ const heavyGate = { tail: Promise.resolve() };
+ const runHeavy = (work) => {
+  const task = heavyGate.tail.then(work);
+  heavyGate.tail = task.catch(() => {});
+  return task;
+ };
  const discoveryStorage = createStorage(profileData, safeStorage);
  discovery = new Discovery({
   providers,
@@ -209,7 +221,7 @@ function registerDiscovery() {
     localLibrary,
    });
    const schedulerEngine = {
-    generate: async (id, options) => {
+    generate: (id, options) => runHeavy(async () => {
      const result = playlistService
       ? await playlistService.update(id, options)
       : await playlistEngine.generate(id, options);
@@ -217,7 +229,7 @@ function registerDiscovery() {
       win.webContents.send('playlists-updated');
      }
      return result;
-    },
+    }),
    };
    playlistScheduler = createPlaylistScheduler({
     store: playlistStore,
@@ -240,6 +252,62 @@ function registerDiscovery() {
  } catch (error) {
   diagnostics.add('playlists', { stage: 'initialization-failed', code: String(error?.code || 'internal') });
   playlistService = null;
+ }
+ try {
+  const albumStore = musicGraph?.albums;
+  if (albumStore) {
+   albumStore.ensureSystemShelves();
+   const albumProvider = createAlbumProvider({
+    music: providers.music,
+    listen: providers.listen,
+    store: albumStore,
+    searchZvuk: async (query, signal) => (await api.search(query, null, signal)).tracks,
+    artistZvuk: (id, offset) => api.artistAlbums(id, offset),
+    albumZvuk: id => api.album(id),
+    tracksZvuk: ids => api.tracks(ids),
+    connected: () => Boolean(accountSession?.profile && api.token),
+    cache: musicGraph?.cache,
+    catalogScope,
+    log: (stage, detail) => diagnostics.add('albums', { stage, ...detail }),
+   });
+   const albumEngine = createAlbumEngine({
+    store: albumStore,
+    taste,
+    provider: albumProvider,
+    log: (stage, detail) => diagnostics.add('albums', { stage, ...detail }),
+   });
+   const albumSchedulerEngine = {
+    generate: (id, options) => runHeavy(async () => {
+     const result = albumService
+      ? await albumService.update(id, options)
+      : await albumEngine.generate(String(options?.shelfKey || ''), options);
+     if (result?.result === 'updated' && win && !win.isDestroyed()) {
+      win.webContents.send('albums-updated');
+     }
+     return result;
+    }),
+   };
+   albumScheduler = createPlaylistScheduler({
+    store: albumStore,
+    engine: albumSchedulerEngine,
+    startupDelayMs: 25_000,
+    log: (stage, detail) => diagnostics.add('albums', { stage, ...detail }),
+   });
+   albumService = createAlbumService({
+    store: albumStore,
+    engine: albumEngine,
+    provider: albumProvider,
+    scheduler: albumScheduler,
+    onProgress: (payload) => {
+     if (win && !win.isDestroyed()) win.webContents.send('album-progress', payload);
+    },
+    log: (stage, detail) => diagnostics.add('albums', { stage, ...detail }),
+   });
+   albumService.start();
+  }
+ } catch (error) {
+  diagnostics.add('albums', { stage: 'initialization-failed', code: String(error?.code || 'internal') });
+  albumService = null;
  }
  handle('discovery-identify', names => discovery.identify(names), 'main');
  handle('discovery-recommend', (ids, mode, count, useTaste) => discovery.recommend(ids, mode, count, { taste: useTaste === true }), 'main');
@@ -330,6 +398,23 @@ function registerDiscovery() {
  handle('playlist-set-override', (id, recordingId, action, position) =>
   playlistCall('setOverride', id, recordingId, action, position), 'main');
  handle('playlist-toggle-active', (id, enabled) => playlistCall('setActive', id, enabled), 'main');
+ const albumCall = (name, ...args) => {
+  if (!albumService) throw new Error('albums-unavailable');
+  return albumService[name](...args);
+ };
+ handle('albums-list', () => albumService ? albumService.list()
+  : { auto: false, shelves: [], favorites: [], error: 'albums-unavailable' }, 'main');
+ handle('album-detail', (id, options) => albumCall('detail', id, options), 'main');
+ handle('album-update', (target) => albumCall('update', target === undefined || target === null ? 'all' : target, { reason: 'manual' }), 'main');
+ handle('album-cancel', id => albumService ? albumService.cancel(id) : false, 'main');
+ handle('album-favorite', (id, liked) => albumCall('setFavorite', id, liked), 'main');
+ handle('album-rate', (id, value) => albumCall('rate', id, value), 'main');
+ handle('album-open', id => albumCall('recordOpen', id), 'main');
+ handle('album-start', input => albumCall('startSession', input), 'main');
+ handle('album-auto-get', () => albumService ? albumService.preferences() : { auto: false, error: 'albums-unavailable' }, 'main');
+ handle('album-auto-set', enabled => albumCall('setAuto', enabled), 'main');
+ handle('albums-diagnostics', () => albumService ? albumService.diagnostics()
+  : { available: false, settings: { auto: false }, stats: {}, shelves: [], error: 'albums-unavailable' }, 'settings');
  handle('music-graph-stats', () => musicGraph ? musicGraph.stats() : {
   available: false, schemaVersion: 0, file: 'music-graph.sqlite', dbSizeBytes: 0,
   counts: { artists: 0, recordings: 0, releaseGroups: 0, releases: 0, releaseTracks: 0, tags: 0, relations: 0, mappings: 0, ratings: 0, events: 0, localTracks: 0 },

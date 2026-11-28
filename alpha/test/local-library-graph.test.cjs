@@ -315,7 +315,7 @@ function buildVersionTwo(file) {
   }
 }
 
-test('a v2 database upgrades to v4 without losing rows', (t) => {
+test('a v2 database upgrades to the current schema without losing rows', (t) => {
   const profile = profileDir(t);
   const file = databaseFile(profile);
   buildVersionTwo(file);
@@ -324,11 +324,11 @@ test('a v2 database upgrades to v4 without losing rows', (t) => {
   try {
     assert.equal(database.status.available, true);
     assert.equal(database.status.created, false);
-    assert.equal(database.status.schemaVersion, 4);
-    assert.equal(database.prepare('PRAGMA user_version').get().user_version, 4);
+    assert.equal(database.status.schemaVersion, SCHEMA_VERSION);
+    assert.equal(database.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     const versions = database.prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all().map((row) => row.version);
-    assert.deepEqual(versions, [1, 2, 3, 4]);
+    assert.deepEqual(versions, Array.from({ length: SCHEMA_VERSION }, (_, index) => index + 1));
 
     const columns = database.prepare('PRAGMA table_info(recording)').all().map((row) => row.name);
     assert.ok(columns.includes('source_key'));

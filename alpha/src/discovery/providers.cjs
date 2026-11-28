@@ -162,6 +162,31 @@ function createProviders(fetch, options = {}) {
           fmt: 'json', inc: 'artist-credits+releases+release-groups+isrcs+genres+tags',
         }, { signal });
       },
+      // Album Discovery uses these lookups selectively. Positions are only
+      // written when MusicBrainz actually returns media/track data.
+      releaseGroup(id, signal) {
+        return music.get('/release-group/' + id, {
+          fmt: 'json', inc: 'artist-credits+releases+genres+tags',
+        }, { signal });
+      },
+      release(id, signal) {
+        return music.get('/release/' + id, {
+          fmt: 'json', inc: 'artist-credits+recordings+release-groups+media+genres+tags+labels',
+        }, { signal });
+      },
+      artistReleaseGroups(id, offset, signal) {
+        return music.get('/release-group', {
+          artist: id, fmt: 'json', limit: '100', offset: String(Math.max(0, Number(offset) || 0)),
+          inc: 'artist-credits+genres+tags',
+        }, { signal });
+      },
+      releaseGroupReleases(id, offset, signal) {
+        return music.get('/release', {
+          'release-group': id, fmt: 'json', limit: '100',
+          offset: String(Math.max(0, Number(offset) || 0)),
+          inc: 'artist-credits+recordings+media+labels',
+        }, { signal });
+      },
     },
     listen: {
       radio(id, mode, token, signal) {

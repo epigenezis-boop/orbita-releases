@@ -66,6 +66,15 @@ class API {
  if(releaseIds.length){const r=await this.gql(`query OrbitaArtistReleases($ids:[ID!]!){getReleases(ids:$ids){id title date image{src} tracks{${TRACK}}}}`,{ids:releaseIds});if(!Array.isArray(r.getReleases))throw Error('Звук не предоставил треки альбомов');albums=r.getReleases.filter(validItem).map(x=>({id:String(x.id),title:String(x.title||'Альбом'),date:String(x.date||''),year:/^\d{4}/.test(String(x.date||''))?Number(String(x.date).slice(0,4)):null,cover:x.image?.src||''}));tracks.push(...r.getReleases.filter(Boolean).flatMap(r=>Array.isArray(r.tracks)?r.tracks:[]).filter(validItem).filter(t=>Array.isArray(t.artists)&&t.artists.some(x=>x&&String(x.id)===artistId)).map(track));}
  return {id:artistId,title:String(a.title),albums,tracks:[...new Map(tracks.map(t=>[t.id,t])).values()],next:a.releases.length===10?offset+10:null};
  }
+ async artistAlbums(value,offset=0){
+ const artistId=id(value);if(!Number.isSafeInteger(offset)||offset<0)throw Error('Некорректная страница исполнителя');
+ const d=await this.gql(`query OrbitaArtistAlbums($ids:[ID!]!,$offset:Int!){getArtists(ids:$ids){id title releases(offset:$offset,limit:10){id}}}`,{ids:[artistId],offset});
+ const a=d.getArtists?.[0];if(!a)throw Error('Исполнитель не найден');if(!Array.isArray(a.releases))throw Error('Звук не предоставил дискографию');
+ const releaseIds=a.releases.filter(validItem).map(r=>id(r.id));
+ let albums=[];
+ if(releaseIds.length){const r=await this.gql(`query OrbitaArtistAlbumList($ids:[ID!]!){getReleases(ids:$ids){id title date artists{id title} image{src}}}`,{ids:releaseIds});if(!Array.isArray(r.getReleases))throw Error('Звук не предоставил альбомы');albums=r.getReleases.filter(validItem).map(x=>({id:String(x.id),title:String(x.title||'Альбом'),date:String(x.date||''),year:/^\d{4}/.test(String(x.date||''))?Number(String(x.date).slice(0,4)):null,cover:x.image?.src||'',artists:(x.artists||[]).filter(validItem).map(a=>({id:String(a.id),title:String(a.title||'')}))}));}
+ return {id:artistId,title:String(a.title),albums,next:a.releases.length===10?offset+10:null};
+ }
  async album(value){
  const albumId=id(value);const d=await this.gql(`query OrbitaAlbum($ids:[ID!]!){getReleases(ids:$ids){id title artists{id title} tracks{${TRACK}}}}`,{ids:[albumId]});
  const album=d.getReleases?.find(r=>r&&String(r.id)===albumId);if(!album)throw Error('Альбом не найден или недоступен');if(!Array.isArray(album.tracks))throw Error('Звук не предоставил треки альбома');

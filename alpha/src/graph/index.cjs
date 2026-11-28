@@ -5,6 +5,7 @@ const path = require('node:path');
 const { openGraphDatabase } = require('./database.cjs');
 const { GraphRepository } = require('./repository.cjs');
 const { createPlaylistStore } = require('../playlists/store.cjs');
+const { createAlbumStore } = require('../albums/store.cjs');
 const { loadTasteData, loadTasteRevision } = require('../taste/store.cjs');
 
 const DAY = 24 * 60 * 60_000;
@@ -195,6 +196,7 @@ function openMusicGraph({ profileDir, legacyFeedbackFile, diagnostics, file }) {
   let repository;
   let cache;
   let playlists = null;
+  let albums = null;
   let importedVotes = 0;
   let available = false;
   let error = 'graph-unavailable';
@@ -212,6 +214,8 @@ function openMusicGraph({ profileDir, legacyFeedbackFile, diagnostics, file }) {
       cache = createCache(database, log);
       try { playlists = createPlaylistStore(database); }
       catch (cause) { log('playlist-store-failed', { code: cause.code || 'internal' }); playlists = null; }
+      try { albums = createAlbumStore(database, repository); }
+      catch (cause) { log('album-store-failed', { code: cause.code || 'internal' }); albums = null; }
       const votes = readLegacyVotes(legacyFeedbackFile);
       if (Object.keys(votes).length) {
         try { importedVotes = repository.importVotes(votes); }
@@ -244,6 +248,7 @@ function openMusicGraph({ profileDir, legacyFeedbackFile, diagnostics, file }) {
     get schemaVersion() { return schemaVersion; },
     get importedVotes() { return importedVotes; },
     get playlists() { return playlists; },
+    get albums() { return albums; },
     file: path.basename(target),
     path: target,
     cache: cache || {
@@ -365,7 +370,7 @@ function emptyCache() {
 function emptyTasteData() {
   return {
     events: [], ratings: [], recordings: [], artists: [], recordingArtists: [],
-    recordingTags: [], artistTags: [],
+    recordingTags: [], artistTags: [], albumSignals: [],
     counts: {
       events: 0, loadedEvents: 0, ratings: 0, recordings: 0, artists: 0, tags: 0,
       localTracks: 0, linkedEvents: 0, unlinkedEvents: 0, localEvents: 0, zvukEvents: 0,

@@ -4,7 +4,7 @@
 // inside a single transaction by database.cjs; `PRAGMA user_version` mirrors the
 // highest applied version. No user data may be interpolated into this SQL.
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const migrations = [
   {
@@ -375,6 +375,125 @@ CREATE INDEX IF NOT EXISTS generation_run_playlist
   ON generation_run(playlist_id, started_at);
 
 CREATE TABLE IF NOT EXISTS playlist_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`,
+  },
+  {
+    version: 5,
+    sql: `
+-- Alpha.5 Album Discovery. A release group is the album as a work; a release is
+-- one concrete edition. Distinct editions stay separate rows and are linked to
+-- the same release group only when that relationship is confirmed.
+ALTER TABLE release_group ADD COLUMN artist_credit TEXT NOT NULL DEFAULT '';
+ALTER TABLE release_group ADD COLUMN disambiguation TEXT NOT NULL DEFAULT '';
+ALTER TABLE release_group ADD COLUMN cover TEXT NOT NULL DEFAULT '';
+ALTER TABLE release_group ADD COLUMN metadata_source TEXT NOT NULL DEFAULT '';
+ALTER TABLE release_group ADD COLUMN metadata_updated_at TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE release ADD COLUMN track_count INTEGER;
+ALTER TABLE release ADD COLUMN medium_count INTEGER;
+ALTER TABLE release ADD COLUMN total_duration_ms INTEGER;
+ALTER TABLE release ADD COLUMN edition TEXT NOT NULL DEFAULT '';
+ALTER TABLE release ADD COLUMN release_type TEXT NOT NULL DEFAULT '';
+ALTER TABLE release ADD COLUMN metadata_source TEXT NOT NULL DEFAULT '';
+ALTER TABLE release ADD COLUMN metadata_updated_at TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE release_track ADD COLUMN artist_credit TEXT NOT NULL DEFAULT '';
+ALTER TABLE release_track ADD COLUMN track_total INTEGER;
+ALTER TABLE release_track ADD COLUMN medium_total INTEGER;
+
+-- Orbita-owned album favorites. Zvuk collections are never modified.
+CREATE TABLE IF NOT EXISTS album_favorite (
+  release_group_id INTEGER PRIMARY KEY REFERENCES release_group(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL
+);
+
+-- Album shelves mirror the immutable-version pattern of playlists. A new
+-- generation creates a new snapshot; an older snapshot is never rewritten.
+CREATE TABLE IF NOT EXISTS album_shelf (
+  id INTEGER PRIMARY KEY,
+  system_key TEXT UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  refresh_minutes INTEGER,
+  auto INTEGER NOT NULL DEFAULT 1,
+  active INTEGER NOT NULL DEFAULT 1,
+  current_version INTEGER,
+  status TEXT NOT NULL DEFAULT 'new',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS album_shelf_version (
+  id INTEGER PRIMARY KEY,
+  shelf_id INTEGER NOT NULL REFERENCES album_shelf(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  item_count INTEGER NOT NULL DEFAULT 0,
+  full_count INTEGER NOT NULL DEFAULT 0,
+  partial_count INTEGER NOT NULL DEFAULT 0,
+  unconfirmed_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'ready',
+  error TEXT,
+  UNIQUE(shelf_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS album_shelf_item (
+  id INTEGER PRIMARY KEY,
+  version_id INTEGER NOT NULL REFERENCES album_shelf_version(id) ON DELETE CASCADE,
+  release_group_id INTEGER REFERENCES release_group(id) ON DELETE SET NULL,
+  release_id INTEGER REFERENCES release(id) ON DELETE SET NULL,
+  position INTEGER NOT NULL,
+  album_json TEXT NOT NULL DEFAULT 'null',
+  score_json TEXT NOT NULL DEFAULT '{}',
+  reason_json TEXT NOT NULL DEFAULT '{}',
+  availability TEXT NOT NULL DEFAULT 'unavailable',
+  UNIQUE(version_id, position)
+);
+CREATE INDEX IF NOT EXISTS album_shelf_item_group
+  ON album_shelf_item(release_group_id);
+
+CREATE TABLE IF NOT EXISTS album_run (
+  id INTEGER PRIMARY KEY,
+  shelf_id INTEGER NOT NULL REFERENCES album_shelf(id) ON DELETE CASCADE,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  reason TEXT NOT NULL DEFAULT '',
+  result TEXT NOT NULL,
+  candidates INTEGER NOT NULL DEFAULT 0,
+  matched INTEGER NOT NULL DEFAULT 0,
+  full_count INTEGER NOT NULL DEFAULT 0,
+  partial_count INTEGER NOT NULL DEFAULT 0,
+  unconfirmed_count INTEGER NOT NULL DEFAULT 0,
+  errors TEXT NOT NULL DEFAULT '[]',
+  version_id INTEGER REFERENCES album_shelf_version(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS album_run_shelf
+  ON album_run(shelf_id, started_at);
+
+-- Album listening is tracked per edition. The completion threshold is a
+-- documented product rule (see ../albums/config.cjs), never an inferred like.
+CREATE TABLE IF NOT EXISTS album_session (
+  id INTEGER PRIMARY KEY,
+  release_group_id INTEGER NOT NULL REFERENCES release_group(id) ON DELETE CASCADE,
+  release_id INTEGER REFERENCES release(id) ON DELETE SET NULL,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  track_total INTEGER NOT NULL DEFAULT 0,
+  completed_tracks INTEGER NOT NULL DEFAULT 0,
+  listened_ms INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active',
+  detail TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS album_session_group
+  ON album_session(release_group_id, started_at);
+
+CREATE TABLE IF NOT EXISTS album_settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL

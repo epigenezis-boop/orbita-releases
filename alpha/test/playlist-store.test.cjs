@@ -93,7 +93,7 @@ function count(db, table, where = '', params = []) {
   return Number(db.prepare('SELECT count(*) AS n FROM ' + table + (where ? ' WHERE ' + where : '')).get(...params).n);
 }
 
-test('schema v4 migration upgrades a v3 database and preserves rows', (t) => {
+test('schema migration upgrades a v3 database and preserves rows', (t) => {
   const directory = makeDirectory();
   const file = path.join(directory, 'music-graph.sqlite');
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -117,15 +117,15 @@ test('schema v4 migration upgrades a v3 database and preserves rows', (t) => {
 
   const db = openGraphDatabase(file);
   try {
-    assert.equal(SCHEMA_VERSION, 4);
+    assert.equal(SCHEMA_VERSION, 5);
     assert.equal(db.status.available, true);
-    assert.equal(db.status.schemaVersion, 4);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+    assert.equal(db.status.schemaVersion, SCHEMA_VERSION);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
 
     const versions = db.prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all().map((row) => row.version);
-    assert.deepEqual(versions, [1, 2, 3, 4]);
+    assert.deepEqual(versions, Array.from({ length: SCHEMA_VERSION }, (_, index) => index + 1));
 
     // Existing v1-v3 data survives the forward-only migration.
     assert.equal(

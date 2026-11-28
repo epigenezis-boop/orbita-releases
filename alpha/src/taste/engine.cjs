@@ -125,6 +125,7 @@ function normalizeSnapshot(value) {
     recordingArtists: Array.isArray(snapshot.recordingArtists) ? snapshot.recordingArtists : [],
     recordingTags: Array.isArray(snapshot.recordingTags) ? snapshot.recordingTags : [],
     artistTags: Array.isArray(snapshot.artistTags) ? snapshot.artistTags : [],
+    albumSignals: Array.isArray(snapshot.albumSignals) ? snapshot.albumSignals : [],
   };
 }
 
@@ -442,6 +443,57 @@ function createAggregator(index, nowMs) {
     }
   }
 
+  // Album-level evidence raises artist/genre affinity once per album signal.
+  // It is deliberately separate from recording events, so a completed album
+  // does not re-count every contained track completion.
+  function applyAlbumSignal(artistIds, albumTagList, score, at, kind, halfLifeDays) {
+    if (!Number.isFinite(score) || score === 0) return;
+    const observedAt = at === null || at === undefined ? nowMs : Math.min(at, nowMs);
+    const ageDays = Math.max(0, (nowMs - observedAt) / DAY_MS);
+    const decay = 0.5 ** (ageDays / halfLifeDays);
+    const weightedScore = score * decay;
+    const evidence = Math.abs(weightedScore);
+    if (kind === 'explicit') {
+      explicit.evidence += evidence;
+      if (weightedScore > 0) explicit.positives++;
+      else explicit.negatives++;
+    } else if (kind === 'behavioral') {
+      behavioral.evidence += evidence;
+      if (weightedScore > 0) behavioral.positives++;
+      else behavioral.negatives++;
+    }
+    const artistKeys = [...new Set((Array.isArray(artistIds) ? artistIds : [])
+      .map(entityKey).filter(Boolean))];
+    if (artistKeys.length) {
+      const perArtist = weightedScore / artistKeys.length;
+      const perArtistEvidence = evidence / artistKeys.length;
+      for (const artistKey of artistKeys) {
+        const artist = index.artists.get(artistKey) || index.ensureArtist(artistKey);
+        addEntity(artists, artistKey, artist, perArtist, perArtistEvidence, observedAt, kind);
+        if (artist.tags.length) {
+          const perTag = (perArtist * 0.5) / artist.tags.length;
+          const perTagEvidence = (perArtistEvidence * 0.5) / artist.tags.length;
+          for (const tag of artist.tags) {
+            addTagEntity(genres, tags, tag, perTag, perTagEvidence, observedAt);
+          }
+        }
+      }
+    }
+    const albumTags = Array.isArray(albumTagList) ? albumTagList : [];
+    if (albumTags.length) {
+      const perTag = weightedScore / albumTags.length;
+      const perTagEvidence = evidence / albumTags.length;
+      for (const tag of albumTags) {
+        const name = text(tag?.name);
+        if (!name) continue;
+        const normalizedKind = lowerText(tag?.kind) === 'genre' ? 'genre' : 'tag';
+        addTagEntity(genres, tags, {
+          key: normalizedKind + '\u0000' + lowerText(name), name, kind: normalizedKind,
+        }, perTag, perTagEvidence, observedAt);
+      }
+    }
+  }
+
   function markDisliked(recordingKey) {
     if (!recordingKey || dislikedRecordings.has(recordingKey)) return;
     const recording = index.ensureRecording(recordingKey);
@@ -460,6 +512,7 @@ function createAggregator(index, nowMs) {
     explicit,
     behavioral,
     applySignal,
+    applyAlbumSignal,
     markDisliked,
   };
 }
@@ -518,6 +571,33 @@ function computeProfile(snapshot, nowMs) {
     aggregate.applySignal(recordingKey, score, event.at, 'explicit',
       CONFIG.halfLives.explicitDays);
     if (event.type === 'dislike') aggregate.markDisliked(recordingKey);
+  }
+
+  // Album evidence. A canonical album rating suppresses the matching event;
+  // album completion and replay are separate album-level signals, not a second
+  // count of each contained track.
+  const seenAlbumExplicit = new Set();
+  for (const signal of Array.isArray(snapshot.albumSignals) ? snapshot.albumSignals : []) {
+    const type = lowerText(signal?.type);
+    const key = entityKey(signal?.release_group_id);
+    if (!key) continue;
+    const at = timeMs(signal.at ?? signal.updated_at);
+    const artistIds = Array.isArray(signal.artist_ids) ? signal.artist_ids : [];
+    const tags = Array.isArray(signal.tags) ? signal.tags : [];
+    if (type === 'album_like' || type === 'album_dislike' || type === 'album_unlike') {
+      if (seenAlbumExplicit.has(key)) continue;
+      seenAlbumExplicit.add(key);
+      if (type === 'album_unlike') continue;
+      const score = (type === 'album_like' ? CONFIG.weights.like : CONFIG.weights.dislike) * 0.6;
+      aggregate.applyAlbumSignal(artistIds, tags, score, at, 'explicit',
+        CONFIG.halfLives.explicitDays);
+    } else if (type === 'album_complete') {
+      aggregate.applyAlbumSignal(artistIds, tags, CONFIG.weights.complete * 0.5, at, 'behavioral',
+        CONFIG.halfLives.completeDays);
+    } else if (type === 'album_replay') {
+      aggregate.applyAlbumSignal(artistIds, tags, CONFIG.weights.replay * 0.4, at, 'behavioral',
+        CONFIG.halfLives.replayDays);
+    }
   }
 
   // Behavioural signals. Each unique event contributes at most once. A skip is
