@@ -291,7 +291,7 @@ test('a scheduled run with no remote matches keeps the previous shelf instead of
   const result = await engine.generate('may_like', { reason: 'schedule' });
   assert.equal(result.committed, false);
   assert.equal(result.kept, true);
-  assert.ok(['catalog-unavailable', 'below-minimum'].includes(result.result));
+  assert.ok(['catalog-unavailable', 'below-minimum', 'no-candidates', 'kept'].includes(result.result));
   assert.equal(commits.length, 0);
   assert.equal(rejects.length, 1);
 });
@@ -332,7 +332,7 @@ test('recent recommendation penalty is applied', () => {
   assert.equal(fresh.score - recent.score, Math.abs(CONFIG.weights.recentRecommendation));
 });
 
-test('a local album candidate is stored as unconfirmed', async () => {
+test('local album candidates are never recommended', async () => {
   const localCandidate = {
     groupId: 60,
     mbid: null,
@@ -345,11 +345,13 @@ test('a local album candidate is stored as unconfirmed', async () => {
     local: true,
     localAlbum: { album: 'Local Album', artist: 'Nightwish' },
   };
-  const localTracks = [
-    { id: 'local-1', title: 'One', artist: 'Nightwish', duration: 200 },
-    { id: 'local-2', title: 'Two', artist: 'Nightwish', duration: 210 },
-  ];
-  const { store, commits } = createFakeStore({ localCandidates: [localCandidate], localTracks });
+  const { store, commits } = createFakeStore({
+    localCandidates: [localCandidate],
+    localTracks: [
+      { id: 'local-1', title: 'One', artist: 'Nightwish', duration: 200 },
+      { id: 'local-2', title: 'Two', artist: 'Nightwish', duration: 210 },
+    ],
+  });
   const provider = createFakeProvider(async () => {
     throw new Error('provider.match must not run for a local candidate');
   });
@@ -357,13 +359,9 @@ test('a local album candidate is stored as unconfirmed', async () => {
 
   const result = await engine.generate('may_like');
 
-  assert.equal(result.committed, true);
-  assert.equal(commits.length, 1);
-  const album = commits[0].albums[0];
-  assert.equal(album.releaseGroupId, 60);
-  assert.equal(album.provider, 'local');
-  assert.equal(album.availability, 'unconfirmed');
-  assert.equal(album.tracks.length, 2);
+  assert.equal(result.committed, false);
+  assert.notEqual(result.result, 'updated');
+  assert.equal(commits.length, 0);
 });
 
 test('provider.match failures are counted as rejection reasons and do not throw', async () => {

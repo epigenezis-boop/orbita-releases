@@ -850,7 +850,7 @@ test('weekly_discoveries excludes recording ids from previous versions and uses 
   assert.ok(discovery.calls.recommend[0].seedIds.length <= 4);
 });
 
-test('local fallback works for an insufficient profile and never stores paths', async () => {
+test('local library is never used as an automatic fallback', async () => {
   const localTracks = [
     {
       id: 'local-1',
@@ -859,7 +859,6 @@ test('local fallback works for an insufficient profile and never stores paths', 
       album: 'Home',
       duration: 120,
       format: 'MP3',
-      cover: 'https://images.example/local.jpg',
       path: 'C:\\Music\\local-one.mp3',
       folder: 'C:\\Music',
     },
@@ -890,28 +889,12 @@ test('local fallback works for an insufficient profile and never stores paths', 
   });
 
   const result = await engine.generate('mix_day');
-  assert.equal(result.result, 'updated');
-  assert.equal(result.personalization, 'insufficient-profile');
+  assert.equal(result.result, 'failed');
+  assert.equal(result.version, null);
   assert.equal(discovery.calls.recommend.length, 0, 'no Discovery call without seeds');
-  assert.equal(provider.calls.local.length, 2);
-
-  for (const call of provider.calls.local) {
-    assert.equal(call.track.path, undefined, 'path is not passed to the provider');
-    assert.equal(call.track.folder, undefined);
-  }
-
-  const items = store._current('mix_day').items;
-  assert.ok(items.length > 0);
-  for (const item of items) {
-    assert.equal(item.source, 'local');
-    assert.ok(item.reason.codes.includes('local-library'));
-    assert.equal(item.track.path, undefined, 'track path is not stored');
-    assert.equal(item.track.folder, undefined);
-  }
-  const serialized = JSON.stringify(items);
-  assert.equal(serialized.includes('C:\\\\'), false, 'no Windows absolute path');
-  assert.equal(serialized.includes('local-one.mp3'), false);
-  assert.equal(store._statuses.at(-1).personalization, 'insufficient-profile');
+  assert.equal(provider.calls.local.length, 0, 'local files are never resolved');
+  assert.equal(store._versionCount('mix_day'), 0);
+  assert.equal(JSON.stringify(store._runs).includes('local-one.mp3'), false);
 });
 
 test('no seeds and no local library fails without creating a version', async () => {
@@ -931,7 +914,6 @@ test('no seeds and no local library fails without creating a version', async () 
   assert.equal(result.version, null);
   assert.equal(result.matched, 0);
   assert.ok(result.errors.includes('no-seeds'));
-  assert.ok(result.errors.includes('local-library-empty'));
   assert.equal(store._versionCount('new_horizons'), 0);
   assert.equal(store._createVersionCalls(), 0);
   assert.equal(store._statuses.at(-1).status, 'error');
@@ -1052,6 +1034,42 @@ test('pins, exclusions and ordered positions are applied before commit', async (
     'ordered item follows the pinned slot');
   assert.deepEqual(items.map((item) => item.position), items.map((_, i) => i + 1));
   assert.equal(store.get('mix_day').overrides.length, 3, 'user overrides are preserved');
+});
+
+test('a pinned local item from an old version never returns to a smart playlist', async () => {
+  const store = createStore();
+  store._seedVersion('mix_day', [{
+    recordingId: 901,
+    provider: 'local',
+    providerTrackId: 'local-old-1',
+    providerParentId: '',
+    position: 1,
+    source: 'local',
+    reason: { codes: ['local-library'] },
+    confidence: 'metadata',
+    availability: 'playable',
+    track: { id: 'local-old-1', title: 'Old local', artist: 'Local', source: 'local' },
+  }]);
+  store._setOverrides('mix_day', [{ recording_id: 901, action: 'pinned', position: null }]);
+  const candidates = Array.from({ length: 12 }, (_, i) => {
+    const artist = { key: 'pinlocal' + i, mbid: 'artist-pinlocal-' + i, name: 'Streaming ' + i };
+    return candidate(artist, i, { recordingId: 950 + i });
+  });
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery(candidates),
+    provider: createProvider(),
+  });
+
+  const result = await engine.generate('mix_day', { preferences: { mixNovelty: 50, minItems: 1 } });
+  assert.equal(result.result, 'updated');
+  const items = store._current('mix_day').items;
+  assert.ok(items.length > 0);
+  assert.equal(items.some((item) => item.recordingId === 901), false);
+  assert.ok(items.every((item) => String(item.provider).toLowerCase() === 'zvuk'));
+  assert.ok(items.every((item) => item.track.source !== 'local'));
 });
 
 test('cancellation does not change the version or playlist status', async () => {
@@ -1543,7 +1561,7 @@ test('cross-playlist overlap is allowed when the pool is thin', async () => {
   assert.equal(result.matched, 3, 'overlap is a preference, not a hard exclusion');
 });
 
-test('mix_day uses the local library as a real familiar source', async () => {
+test('mix_day uses only streaming candidates even when local music is available', async () => {
   const localTracks = [];
   for (let i = 0; i < 10; i++) {
     for (let j = 0; j < 2; j++) {
@@ -1559,6 +1577,7 @@ test('mix_day uses the local library as a real familiar source', async () => {
     }
   }
   const store = createStore();
+  const provider = createProvider();
   const engine = makeEngine({
     store,
     taste: createTaste(profile({
@@ -1571,7 +1590,7 @@ test('mix_day uses the local library as a real familiar source', async () => {
       if (call === 2) return distinctCandidates('localnew', 30, 30);
       return [];
     }),
-    provider: createProvider(),
+    provider,
     localLibrary: createLocalLibrary(localTracks),
   });
 
@@ -1580,17 +1599,12 @@ test('mix_day uses the local library as a real familiar source', async () => {
   });
   assert.equal(result.result, 'updated');
   const items = store._current('mix_day').items;
-  const local = items.filter((item) => item.source === 'local');
-  const discovery = items.filter((item) => item.source !== 'local');
-  assert.ok(local.length >= 5, 'local library is not only an emergency fallback');
-  assert.ok(discovery.length > 0, 'Discovery supplies the new side of the mix');
-  assert.ok(local.length / items.length <= 0.45, 'local stays a share, not the whole mix');
+  assert.ok(items.length > 0);
+  assert.ok(items.every((item) => item.source !== 'local'));
+  assert.ok(items.every((item) => String(item.provider).toLowerCase() === 'zvuk'));
+  assert.equal(provider.calls.local.length, 0, 'local files are never resolved');
+  assert.equal(JSON.stringify(store._runs).includes('local-fam-0-0'), false);
   assert.ok(items.every((item) => noveltyCodes(item).length === 1));
-  for (const item of local) {
-    assert.ok(item.reason.codes.includes('local-library'));
-    assert.equal(item.track.path, undefined);
-  }
-  assert.equal(JSON.stringify(items).includes('local-0-0.flac'), false);
 });
 
 test('progress stages are ordered pool -> select -> resolve -> commit', async () => {
@@ -1718,7 +1732,24 @@ test('a genuinely larger playable result commits over a smaller previous version
   assert.equal(run.versionId !== null, true);
 });
 
-test('mix_day local breadth comes from the whole non-negative library', async () => {
+test('mix_day at 0% novelty keeps a streaming mix when no familiar stream exists', async () => {
+  const store = createStore();
+  const engine = makeEngine({
+    store,
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery: createDiscovery(distinctCandidates('zerofamiliar', 0, 12)),
+    provider: createProvider(),
+  });
+  const result = await engine.generate('mix_day', { preferences: { mixNovelty: 0, minItems: 1 } });
+  assert.equal(result.result, 'updated', JSON.stringify(result));
+  const items = store._current('mix_day').items;
+  assert.ok(items.length > 0);
+  assert.ok(items.every((item) => String(item.provider).toLowerCase() === 'zvuk'));
+  assert.ok(items.every((item) => item.source !== 'local'));
+});
+
+test('mix_day at 0% novelty cannot be filled with local files', async () => {
   const preferred = [0, 1, 2].map((i) => ({
     id: i + 1,
     mbid: `artist-preferred-${i}`,
@@ -1770,14 +1801,9 @@ test('mix_day local breadth comes from the whole non-negative library', async ()
   const result = await engine.generate('mix_day', {
     preferences: { mixNovelty: 0, minItems: 15 },
   });
-  assert.equal(result.result, 'updated');
-  const items = store._current('mix_day').items;
-  assert.ok(items.length >= 15, `broad local pool produced ${items.length} local items`);
-  assert.ok(items.every((item) => item.source === 'local'));
-  assert.ok(items.every((item) => item.reason.codes.includes('novelty-familiar')));
-  assert.ok(items.some((item) => item.track.artist.startsWith('Preferred Artist')));
-  assert.ok(items.some((item) => item.track.artist.startsWith('Library Artist')));
-  assert.ok(maxArtistCount(items) <= 2);
-  assert.equal(JSON.stringify(items).includes('.flac'), false);
-  assert.equal(JSON.stringify(items).includes('.mp3'), false);
+  assert.equal(result.result, 'failed');
+  assert.equal(result.version, null);
+  assert.equal(store._versionCount('mix_day'), 0);
+  assert.equal(JSON.stringify(store._runs).includes('local-preferred-0-0'), false);
+  assert.equal(JSON.stringify(store._runs).includes('local-other-0-0'), false);
 });

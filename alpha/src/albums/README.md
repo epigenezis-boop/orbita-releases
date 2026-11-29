@@ -198,13 +198,14 @@ album.
 - **Zvuk track favorites** — favorites recorded in the graph as `favorite_add`
   events and recording ratings. Album favorites are Orbita-only and the Zvuk
   collection API is not called.
-- **Local library** — albums with at least two tracks, grouped by album and
-  artist (`local-library`).
 
-If the Taste profile, ListenBrainz, local library or Zvuk is unavailable, the
-remaining sources are used and the error is recorded; the engine does not fail
-the whole shelf because one optional source is missing. The Music Graph itself
-is required: without it the album service is not initialized.
+All four recommendation shelves are streaming-only: every committed album must
+be matched to a Zvuk release and local albums never enter the candidate pool.
+Local listening history, ratings and local artist names may still inform Taste
+Engine and seed discovery. If the Taste profile, ListenBrainz or Zvuk is
+unavailable, the remaining sources are used and the error is recorded; the
+engine does not fail the whole shelf because one optional source is missing. The
+Music Graph itself is required: without it the album service is not initialized.
 
 ## Scoring
 
@@ -378,12 +379,11 @@ reappear, and the current shelf is not edited in place.
 
 ## Local library
 
-Local albums are grouped by album and artist and require at least two tracks.
-They are stored as `metadata_source = 'local-library'` with edition `local` and
-the label «Локальный альбом · порядок не подтверждён». Tracks are ordered
-alphabetically by title and numbered 1..n, so the order is never presented as
-the original track order. Availability is always `unconfirmed`; local albums
-are not eligible for Album Day and receive the `localOnly` penalty elsewhere.
+The local library remains a fully functional Classic section and a Taste Engine
+signal, but it is not an album recommendation source. Local albums are no longer
+collected into shelves, matched, pinned or kept as a current version. A local
+album can still be saved in Orbita favorites by the user; automatic shelves stay
+Zvuk-only. Old shelf versions containing local albums remain only in history.
 
 ## Diagnostics
 
@@ -453,9 +453,9 @@ the https cover.
 - Session finalization checks the explicit completion flag, so a session below
   the 70%/2-track threshold is stored as `partial` and is never reported as a
   completed album.
-- Local albums have no edition, year or original order; alphabetical order is
-  explicitly marked unconfirmed and they never appear in Album Day. They keep
-  their local ids and provider through storage so their tracks remain playable.
+- Local albums are not automatic recommendations. They remain playable in the
+  local library and can be saved as Orbita favorites; old mixed shelf versions
+  stay in history only.
 - Album favorites are Orbita-only: Zvuk album favorites are neither imported nor
   exported, and the Zvuk collection is never changed.
 - Only the four system shelves exist. There are no custom album shelves, pins,

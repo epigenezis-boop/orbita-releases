@@ -145,8 +145,12 @@ System playlist seeds (name/category/refresh):
 - Music Graph events/ratings/mappings.
 - ListenBrainz Radio through an isolated Discovery instance.
 - MusicBrainz metadata already returned by Discovery.
-- Local library metadata as an offline/fallback source.
 - Zvuk search/match results for playability.
+
+Automatic playlists are streaming-only: local files and local albums never enter
+the candidate pool, the novelty mix, pins or the emergency fallback. Local
+listening history and ratings still inform Taste Engine; manual playlists keep
+their local tracks.
 
 If Taste is `insufficient`, generation still uses available graph/ListenBrainz
 data and marks the playlist `personalization='insufficient-profile'`; it must not
@@ -163,8 +167,8 @@ version. Never replace a good version with an empty one.
   four bounded `recommend()` calls with diversified seeds/modes feed a shared,
   deduplicated pool before selection. No unbounded search.
 - Mix day: prefer positive artists/genres, include some recent and some new
-  material, at most 2 tracks per artist, no negative artists/recordings. The
-  local library is a real familiar source (not only an emergency fallback).
+  material, at most 2 tracks per artist, no negative artists/recordings. All
+  familiar and unfamiliar material comes from the streaming catalog.
 - Novelty: `preferences.mixNovelty` (0–100) is the target share of unfamiliar
   recordings in Mix day (0 familiar, 50 mixed, 100 new), not randomness. Every
   selected item carries one `reason.codes` value: `novelty-familiar`,

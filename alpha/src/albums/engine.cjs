@@ -674,12 +674,9 @@ function createAlbumEngine({ store, taste, provider, log = () => {}, config = CO
       const candidate = normalizeCandidate(store.candidateGroup(groupId), 'history');
       if (hasArtistIdentity(candidate)) mergeCandidate(found, candidate, 'history');
     }
-    try {
-      for (const local of store.localAlbumCandidates(40)) {
-        const candidate = normalizeCandidate(local);
-        if (hasArtistIdentity(candidate)) mergeCandidate(found, candidate, 'local-library');
-      }
-    } catch { /* local library is optional */ }
+    // Local albums are never recommendation candidates. Local artists can still
+    // seed Taste-driven discovery above, but every shelf item must resolve to a
+    // Zvuk album below.
     return { candidates: preferOriginalEditions([...found.values()]), context, seedArtistIds: [...seedArtistIds] };
   }
 
@@ -724,12 +721,25 @@ function createAlbumEngine({ store, taste, provider, log = () => {}, config = CO
     const generated = await generateShelf(shelfKey, candidates, context, {
       ...options, prepared, store, used, signalsOf, provider, cache, budget, signal,
     });
-    const albums = generated.selected.map((item) => item.album);
-    const scores = generated.selected.map((item) => ({
+    const streamingSelected = generated.selected.filter((item) => {
+      const album = item.album;
+      return album && album.provider === 'zvuk' && album.providerAlbumId &&
+        Array.isArray(album.tracks) && album.tracks.some((track) => track.id &&
+          !/^local-/i.test(String(track.id)));
+    });
+    const albums = streamingSelected.map((item) => item.album);
+    const scores = streamingSelected.map((item) => ({
       score: item.score, ...item.reason.explanation,
     }));
-    const reasons = generated.selected.map((item) => item.reason);
-    const current = store.shelf(shelfKey)?.version?.itemCount || 0;
+    const reasons = streamingSelected.map((item) => item.reason);
+    const currentShelf = store.shelf(shelfKey);
+    const current = currentShelf?.version?.itemCount || 0;
+    const currentHasLocal = (currentShelf?.items || []).some((item) => {
+      const album = item?.album;
+      return album?.provider === 'local' ||
+        (Array.isArray(album?.tracks) && album.tracks.some((track) =>
+          /^local-/i.test(String(track?.id || ''))));
+    });
     const minimum = config.minimums[shelfKey] || 1;
     const meta = {
       startedAt,
@@ -754,7 +764,7 @@ function createAlbumEngine({ store, taste, provider, log = () => {}, config = CO
       return { ...store.reject(shelfKey, { status: 'kept', result: 'no-full-edition', reason: meta }),
         shelfKey, fullCount: 0, partialCount: 0, matched: albums.length, errors: meta.errors };
     }
-    if (reason !== 'manual' && current >= minimum && albums.length < minimum) {
+    if (reason !== 'manual' && current >= minimum && !currentHasLocal && albums.length < minimum) {
       return { ...store.reject(shelfKey, { status: 'kept', result: 'below-minimum', reason: meta }),
         shelfKey, fullCount: albums.filter((album) => album.availability === 'full').length,
         partialCount: albums.filter((album) => album.availability === 'partial').length,
@@ -765,7 +775,7 @@ function createAlbumEngine({ store, taste, provider, log = () => {}, config = CO
       ['network', 'timeout', 'unavailable', 'rate-limited'].includes(String(code))) ||
       Object.keys(generated.rejections).some((key) => key === 'network' || key === 'catalog-unavailable');
     const catalogFailure = remoteCount === 0 || (remoteCount < minimum && networkIssue);
-    if (reason !== 'manual' && current > 0 && current >= minimum && catalogFailure) {
+    if (reason !== 'manual' && current > 0 && current >= minimum && !currentHasLocal && catalogFailure) {
       return { ...store.reject(shelfKey, { status: 'kept', result: 'catalog-unavailable', reason: meta }),
         shelfKey, fullCount: 0, partialCount: 0, matched: albums.length, errors: meta.errors };
     }

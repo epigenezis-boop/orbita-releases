@@ -1189,14 +1189,26 @@ function selectMixDay(discoveryViews, localViews, model, config, preferences, op
     unfamiliarTarget = Math.min(unfamiliarCapacity, desiredUnfamiliar);
     familiarTarget = Math.min(familiarCapacity, desiredFamiliar);
     total = familiarTarget + unfamiliarTarget;
+    // A requested side can be empty in a streaming-only catalog. Keep the
+    // refresh alive with the available side and let the UI show the real ratio.
+    if (!total && options.allowEmptySideFallback && unfamiliarCapacity > 0) {
+      unfamiliarTarget = Math.min(unfamiliarCapacity, limit);
+      total = unfamiliarTarget;
+    } else if (!total && options.allowEmptySideFallback && familiarCapacity > 0) {
+      familiarTarget = Math.min(familiarCapacity, limit);
+      total = familiarTarget;
+    }
   } else if (unfamiliarCapacity === 0) {
-    // No unfamiliar material at all. For an intermediate/0 target the whole
-    // familiar pool is the honest best mix; at 100 there is no honest new mix.
-    total = share >= 1 ? 0 : familiarCapacity;
+    // No unfamiliar material at all: use the available familiar side and show
+    // the actual ratio honestly instead of failing the refresh.
+    total = familiarCapacity;
     familiarTarget = total;
     unfamiliarTarget = 0;
   } else if (familiarCapacity === 0) {
-    total = share <= 0 ? 0 : unfamiliarCapacity;
+    // Streaming-only catalogs can have no familiar match yet. Returning an
+    // honest all-unfamiliar mix is better than keeping an older version or
+    // padding with local files.
+    total = unfamiliarCapacity;
     familiarTarget = 0;
     unfamiliarTarget = total;
   } else {
@@ -1424,6 +1436,17 @@ function isPlayable(item) {
   const availability = availabilityOf(item);
   if (availability && NON_PLAYABLE.has(availability)) return false;
   return true;
+}
+
+// Automatic playlists are streaming-only. Manual playlists keep their local
+// entries; this guard applies only to generated smart versions.
+function isStreamingItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  if (lower(item.provider) !== 'zvuk') return false;
+  if (lower(item.source) === SOURCE.LOCAL) return false;
+  if (lower(item.track?.source) === SOURCE.LOCAL) return false;
+  const providerTrackId = providerTrackIdOf(item);
+  return Boolean(providerTrackId) && !/^local-/i.test(providerTrackId);
 }
 
 function providerItemKeys(item) {
@@ -1853,7 +1876,7 @@ function markPinned(item) {
 function previousItemFor(previousItems, recordingKey) {
   for (const item of Array.isArray(previousItems) ? previousItems : []) {
     if (!itemMatchesRecording(item, recordingKey)) continue;
-    if (!isPlayable(item)) continue;
+    if (!isPlayable(item) || !isStreamingItem(item)) continue;
     return {
       ...item,
       position: 0,
@@ -2125,13 +2148,11 @@ function createPlaylistEngine({
   }) {
     const seedSets = deriveSeedSets(model, key, settings);
     const history = key === 'weekly_discoveries' ? await historyOf(store, playlistId) : new Set();
-    const localTracks = readLocalTracks(localLibrary);
     const mix = key === 'mix_day';
-    // mix_day uses the whole non-negative library as a real familiar source:
-    // preferred artists first, then every other local artist, capped/deduped.
-    const localViews = mix
-      ? buildLocalViews(localTracks, model, settings, { broad: true })
-      : [];
+    // Automatic recommendations are streaming-only. Local listening can still
+    // influence the Taste profile, but local files never enter the candidate
+    // pool, headline novelty selection or emergency fallback.
+    const localViews = [];
     const poolMultiplier = Math.max(1, Number(settings.pool?.collectMultiplier) || 2);
     const maxPoolCandidates = Math.max(1, Number(settings.pool?.maxCandidates) || 120);
     const poolGoal = Math.max(target, Math.min(target * poolMultiplier, maxPoolCandidates));
@@ -2170,8 +2191,6 @@ function createPlaylistEngine({
       markHistory(buildCandidateViews(poolData.candidates, model, graph), history),
       avoid,
     );
-    const poolLocal = mix ? markCrossOverlap(localViews, avoid) : [];
-
     const accumulator = {
       recordings: new Set(),
       providers: new Set(),
@@ -2181,7 +2200,7 @@ function createPlaylistEngine({
     // was already sufficient, shortfall rounds may not degrade into relaxed
     // familiar/history material just to reach the count.
     const policyViews = avoidFirst(uniqueByRecording(
-      [...poolViews, ...poolLocal].filter((view) => !view.negative),
+      poolViews.filter((view) => !view.negative),
     ));
     const allowRelaxed = (key === 'new_horizons' || key === 'weekly_discoveries')
       ? strictViewsFor(key, policyViews, model).length < (Number(rule.relaxBelow) || 0)
@@ -2203,8 +2222,7 @@ function createPlaylistEngine({
     while (rounds < maxRounds && items.length < target) {
       checkAbort(signal);
       const remainingDiscovery = poolViews.filter((view) => !view.used);
-      const remainingLocal = mix ? poolLocal.filter((view) => !view.used) : [];
-      if (!remainingDiscovery.length && !remainingLocal.length) break;
+      if (!remainingDiscovery.length) break;
       const remainingSlots = target - items.length;
 
       // Overscan later rounds by the observed resolution yield so a 20-30%
@@ -2217,7 +2235,7 @@ function createPlaylistEngine({
       }
       batchLimit = Math.max(1, Math.min(
         batchLimit,
-        remainingDiscovery.length + remainingLocal.length,
+        remainingDiscovery.length,
       ));
       const overscan = batchLimit / Math.max(1, remainingSlots);
 
@@ -2236,10 +2254,11 @@ function createPlaylistEngine({
             Math.ceil(Math.max(0, desiredTotalFamiliar - currentFamiliar) * overscan),
           )),
         };
-        selected = selectMixDay(remainingDiscovery, remainingLocal, model, settings, preferences, {
+        selected = selectMixDay(remainingDiscovery, [], model, settings, preferences, {
           limit: batchLimit,
           desired,
           artistCounts: accumulator.artistCounts,
+          allowEmptySideFallback: items.length === 0,
         }).views;
       } else {
         selected = selectForRule(key, remainingDiscovery, model, settings, batchLimit, {
@@ -2310,31 +2329,9 @@ function createPlaylistEngine({
 
     if (selectedTotal) pushError(state, 'no-playable-candidates');
 
-    // Local fallback covers a missing provider catalog for every rule except
-    // mix_day, which already used the library as a real familiar source.
-    if (!mix) {
-      const fallback = selectLocalTracks(localTracks, model, settings);
-      if (fallback.length) {
-        state.candidates = fallback.length;
-        const fallbackViews = buildLocalViews(fallback, model, settings);
-        const resolved = await resolveDiscoveryViews(fallbackViews, {
-          provider, model, rule, ruleKey: key, playlistId, signal, history,
-        });
-        if (resolved.unavailable) pushError(state, 'unavailable:' + resolved.unavailable);
-        for (const error of rejectionErrors(resolved.rejections || new Map())) pushError(state, error);
-        return {
-          items: resolved.items,
-          candidates: fallback.length,
-          novelty: null,
-          target,
-          pool: resultPool,
-          rejections: Object.fromEntries(resolved.rejections || new Map()),
-          error: resolved.items.length ? null : 'local-unavailable',
-        };
-      }
-    }
-
-    if (!seedSets.length) pushError(state, 'local-library-empty');
+    // There is deliberately no local fallback: a thin streaming catalog yields
+    // an honestly shorter playlist (or no new version), never local files.
+    if (!seedSets.length) pushError(state, 'no-seeds');
     return {
       items: [],
       candidates: state.candidates,
@@ -2429,11 +2426,13 @@ function createPlaylistEngine({
         };
       }
 
+      const previousItems = previousItemsOf(record);
+      const previousHadLocal = previousItems.some((item) => !isStreamingItem(item));
       const finalItems = applyOverrides(
         generated.items,
         await readOverrides(store, playlistId, record),
-        previousItemsOf(record),
-      );
+        previousItems,
+      ).filter(isStreamingItem);
       checkAbort(signal);
 
       if (!finalItems.length) {
@@ -2451,14 +2450,14 @@ function createPlaylistEngine({
       }
 
       const playable = finalItems.filter(isPlayable).length;
-      const previousPlayable = previousItemsOf(record).filter(isPlayable).length;
+      const previousPlayable = previousItems.filter(isStreamingItem).filter(isPlayable).length;
       // A previous good version is a quality floor for automatic/scheduled
       // refreshes. An explicit manual action is allowed to produce a shorter
       // version (for example Mix novelty 0 legitimately trims the new side);
       // the old version stays in history. With no previous playable baseline
       // (first run, or a previous version that was entirely unavailable) a
       // partial version with at least one playable item is allowed.
-      if (reason !== 'manual' && previousPlayable > 0) {
+      if (reason !== 'manual' && previousPlayable > 0 && !previousHadLocal) {
         const threshold = Math.max(preferences.minItems, Math.ceil(previousPlayable * 0.5));
         if (playable < threshold) {
           pushError(state, 'below-minimum');
