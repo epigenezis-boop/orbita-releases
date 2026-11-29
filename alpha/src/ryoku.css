@@ -601,8 +601,8 @@
   border-radius: 12px;
   box-shadow: var(--drop);
 }
-[data-shell="ryoku"] .miniPlayer .info { display: contents; }
-[data-shell="ryoku"] .miniPlayer .info > :is(strong, #artist) { grid-column: 2; grid-row: 1; align-self: start; }
+[data-shell="ryoku"] .miniPlayer :is(.info, .miniTrack) { display: contents; }
+[data-shell="ryoku"] .miniPlayer .miniTrack > :is(strong, #artist) { grid-column: 2; grid-row: 1; align-self: start; }
 [data-shell="ryoku"] .miniPlayer #title {
   max-width: 74%;
   padding-right: 6px;

@@ -79,7 +79,7 @@ app.whenReady().then(async()=>{
  handle('stream-unblock',()=>{streamRequests.unblock();return true;});
  const workArea=screen.getPrimaryDisplay().workArea;
  win=new BrowserWindow({width:Math.min(1440,workArea.width),height:Math.min(940,workArea.height),minWidth:1050,minHeight:700,backgroundColor:'#12141d',title:titleFor('Orbita Alpha — музыкальная станция'),icon:surfaceIcon(),autoHideMenuBar:true,webPreferences:{...prefs,backgroundThrottling:false,preload:path.join(__dirname,'preload.cjs')}});harden(win);win.loadFile(path.join(__dirname,'index.html'));Menu.setApplicationMenu(null);
- const widgetSize=()=>appearance.value.shell==='ryoku'?{width:660,height:266}:{width:610,height:328};
+ const widgetSize=()=>appearance.value.shell==='ryoku'?{width:660,height:266}:{width:520,height:200};
  const widgetPrefs=new (require('./widget-preferences.cjs').WidgetPreferences)(path.join(profileData,'orbita-widget.json'));
  mini=new BrowserWindow({...widgetSize(),show:false,frame:false,resizable:false,maximizable:false,minimizable:false,alwaysOnTop:widgetPrefs.value.alwaysOnTop,skipTaskbar:true,transparent:true,hasShadow:false,backgroundColor:'#00000000',title:titleFor('Orbita Alpha — мини-плеер'),icon:surfaceIcon(),webPreferences:{...prefs,backgroundThrottling:false,preload:path.join(__dirname,'widget-preload.cjs')}});harden(mini);mini.loadFile(path.join(__dirname,'widget.html'));
  const {installWindowModes,widgetPosition}=require('./window-modes.cjs');const {fitBounds}=require('./widget-preferences.cjs');
