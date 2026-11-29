@@ -1,4 +1,13 @@
 (function(root,data){if(typeof module==='object'&&module.exports)module.exports=data;else root.OrbitaCatalog=data;})(typeof globalThis==='object'?globalThis:this,{
+  "Подборки из «Моей орбиты»": "Playlists from My Orbit",
+  "Оформление": "Appearance",
+  "Оболочка": "Interface",
+  "Тема Ryoku": "Ryoku theme",
+  "Открыть очередь": "Open queue",
+  "Тёмная": "Dark",
+  "Светлая": "Light",
+  "Визуализатор звука": "Audio visualizer",
+  "Не удалось сохранить оформление.": "Could not save appearance settings.",
   "Выбери до четырёх исполнителей для подборки ListenBrainz Radio.": "Choose up to four artists for a ListenBrainz Radio selection.",
   "Имя или MBID": "Name or MBID",
   "Найти исполнителей": "Find artists",

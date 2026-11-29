@@ -4,10 +4,123 @@ window.desktop.onTheme?.(applyTheme);call('theme-get').then(applyTheme).catch(()
 window.desktop.onAccountChanged?.(async()=>{try{const p=await call('restore');sessionTicket++;detailHistory.length=0;account(p);likedIds=[];likedTracks=[];likedOffset=0;if(p)await sync();else{stopWave();playTicket++;audio.pause();audio.removeAttribute('src');audio.load();queue=[];queueOrder.reset();index=-1;visible=[];updateQueue();$('playlists').replaceChildren();$('nowTitle').textContent=OrbitaI18n.t('Выбери, что послушать');$('nowArtist').textContent='';render();}}catch(e){notice(e.message);}});
 const symbols={prev:'M15 5 7 12l8 7V5z M4 5v14',next:'m9 5 8 7-8 7V5z M20 5v14',shuffle:'M3 6h3l12 12h3 M17 14l4 4-4 4 M3 18h3l4-4 M14 10l4-4h3 M17 2l4 4-4 4',repeat:'M5 7h12l-3-3 M19 17H7l3 3 M19 7a7 7 0 0 1 0 7 M5 17a7 7 0 0 1 0-7'};
 for(const [id,d] of Object.entries(symbols)){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',d);svg.append(p);$(id).replaceChildren(svg);}
-const canvas=$('visualizer'),ctx=canvas.getContext('2d');let analyser,data,last=0;
-const observer=new ResizeObserver(()=>{const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio,2);canvas.width=Math.round(r.width*d);canvas.height=Math.round(r.height*d);});observer.observe(canvas);
-function draw(ts){requestAnimationFrame(draw);if(ts-last<32||document.hidden)return;last=ts;if(equalizer.limiter&&!analyser){analyser=equalizer.context.createAnalyser();analyser.fftSize=1024;analyser.smoothingTimeConstant=.8;equalizer.limiter.connect(analyser);data=new Uint8Array(analyser.frequencyBinCount);}const w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);const colors=getComputedStyle(document.documentElement);const accent=colors.getPropertyValue('--teal').trim()||'#59d4c5';ctx.fillStyle=accent;ctx.globalAlpha=.16;for(let x=8;x<w;x+=16)ctx.fillRect(x,h*.84,3,2);ctx.globalAlpha=1;if(analyser)analyser.getByteFrequencyData(data);const bars=48,gap=4,bar=Math.max(2,(w-32)/bars-gap);for(let i=0;i<bars;i++){const v=analyser&&!audio.paused?data[Math.min(data.length-1,Math.floor(Math.pow(i/(bars-1),1.9)*300))]/255:0;const height=Math.max(3,v*(h-12));ctx.fillStyle=i<16?accent:i<32?colors.getPropertyValue('--orange'):colors.getPropertyValue('--cream');for(let y=0;y<height;y+=7)ctx.fillRect(16+i*(bar+gap),h-8-y,bar,4);} }
-requestAnimationFrame(draw);
+
+const canvas = $('visualizer');
+const ctx = canvas.getContext('2d');
+const mainLevels = new Float32Array(48);
+let analyser, fft, animation, widgetTimer, lastDraw = 0;
+let visibility = { main: true, widget: false };
+
+function sample() {
+ if (equalizer.limiter && !analyser) {
+  analyser = equalizer.context.createAnalyser();
+  analyser.fftSize = 1024;
+  analyser.smoothingTimeConstant = .8;
+  equalizer.limiter.connect(analyser);
+  fft = new Uint8Array(analyser.frequencyBinCount);
+ }
+ if (fft) analyser.getByteFrequencyData(fft);
+}
+
+function magnitude(index, count) {
+ return fft?.[Math.floor(Math.pow(index / (count - 1), 1.9) * 300)] || 0;
+}
+
+function drawClassic(width, height, colors) {
+ const accent = colors.getPropertyValue('--teal').trim() || '#59d4c5';
+ ctx.fillStyle = accent;
+ ctx.globalAlpha = .16;
+ for (let x = 8; x < width; x += 16) ctx.fillRect(x, height * .84, 3, 2);
+ ctx.globalAlpha = 1;
+ const bar = Math.max(2, (width - 32) / mainLevels.length - 4);
+ mainLevels.forEach((value, i) => {
+  ctx.fillStyle = i < 16 ? accent : colors.getPropertyValue(i < 32 ? '--orange' : '--cream');
+  for (let y = 0; y < Math.max(3, value * (height - 12)); y += 7) {
+   ctx.fillRect(16 + i * (bar + 4), height - 8 - y, bar, 4);
+  }
+ });
+}
+
+function drawRyoku(width, height) {
+ const gradient = ctx.createLinearGradient(0, height * .15, 0, height * .85);
+ gradient.addColorStop(0, '#ffbe84');
+ gradient.addColorStop(.5, '#fa8070');
+ gradient.addColorStop(1, '#e44e60');
+ ctx.save();
+ ctx.fillStyle = gradient;
+ ctx.shadowColor = '#ff795a';
+ ctx.shadowBlur = 7;
+ const step = width / mainLevels.length;
+ mainLevels.forEach((value, index) => {
+  if (value < .012) return;
+  const envelope = Math.sin(Math.PI * (index + .5) / mainLevels.length) ** .7;
+  const bar = Math.max(1, height * .86 * value * envelope);
+  const x = (index + .5) * step;
+  ctx.beginPath();
+  ctx.roundRect(x - step * .15, (height - bar) / 2, Math.max(1, step * .3), bar, 2);
+  ctx.fill();
+ });
+ ctx.restore();
+}
+
+function draw(timestamp) {
+ animation = undefined;
+ if (timestamp - lastDraw < 26) {
+  animation = requestAnimationFrame(draw);
+  return;
+ }
+ lastDraw = timestamp;
+ const width = canvas.width, height = canvas.height;
+ if (!width || !height) return;
+ const ryoku = document.documentElement.dataset.shell === 'ryoku';
+ if (!audio.paused) sample();
+ for (let i = 0; i < mainLevels.length; i++) {
+  const target = audio.paused ? 0 : magnitude(i, mainLevels.length) / 255;
+  mainLevels[i] = ryoku ? mainLevels[i] + (target - mainLevels[i]) * (target > mainLevels[i] ? .48 : .2) : target;
+ }
+ ctx.clearRect(0, 0, width, height);
+ if (ryoku) drawRyoku(width, height);
+ else drawClassic(width, height, getComputedStyle(document.documentElement));
+ if (!audio.paused || (ryoku && mainLevels.some(value => value >= .012))) animation = requestAnimationFrame(draw);
+}
+
+// Sample a non-audible tap on the existing output, only while the widget needs it.
+function publishWidgetLevels() {
+ if (!audio.paused) sample();
+ window.desktop.publishSpectrum?.(Array.from({ length: 24 }, (_, i) => audio.paused ? 0 : magnitude(i, 24)));
+}
+
+function syncSpectrum() {
+ const enabled = document.documentElement.dataset.visualizer !== 'false';
+ if (enabled && visibility.main && !document.hidden) {
+  if (!animation) animation = requestAnimationFrame(draw);
+ } else {
+  cancelAnimationFrame(animation);
+  animation = undefined;
+  mainLevels.fill(0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+ }
+ if (widgetTimer) clearInterval(widgetTimer);
+ widgetTimer = undefined;
+ if (enabled && visibility.widget) {
+  publishWidgetLevels();
+  if (!audio.paused) widgetTimer = setInterval(publishWidgetLevels, 62);
+ }
+}
+
+new ResizeObserver(() => {
+ const rect = canvas.getBoundingClientRect(), scale = Math.min(devicePixelRatio, 2);
+ canvas.width = Math.round(rect.width * scale);
+ canvas.height = Math.round(rect.height * scale);
+ syncSpectrum();
+}).observe(canvas);
+window.desktop.onSpectrumVisibility?.(state => { visibility = state; syncSpectrum(); });
+document.addEventListener('visibilitychange', syncSpectrum);
+window.addEventListener('orbita-appearance', syncSpectrum);
+for (const event of ['play', 'playing', 'pause', 'ended', 'emptied']) onAudio(event, syncSpectrum);
+onAudio('volumechange', () => window.dispatchEvent(new Event('orbita-ranges')));
+
+syncSpectrum();
 
 function settingsButton(){const b=$('accountBtn');const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const path=document.createElementNS(svg.namespaceURI,'path');path.setAttribute('d','m9 3 .7-2h4.6l.7 2 2 .9 2.1-.3 2.3 4-1.4 1.7v2.4l1.4 1.7-2.3 4-2.1-.3-2 .9-.7 2H9l-.7-2-2-.9-2.1.3-2.3-4 1.4-1.7V9.3L1.9 7.6l2.3-4 2.1.3L9 3Z');const circle=document.createElementNS(svg.namespaceURI,'circle');circle.setAttribute('cx','11.3');circle.setAttribute('cy','10.5');circle.setAttribute('r','3.4');svg.append(path,circle);b.replaceChildren(svg,element('span','',OrbitaI18n.t('Настройки')));}
 settingsButton();
@@ -20,14 +133,6 @@ function waveGlyph(){
  return svg;
 }
 $('waveNav').replaceChildren(waveGlyph(),element('span','',OrbitaI18n.t('Мой поток')));
-
-// Audio stays in the main renderer. The widget receives only 24 FFT magnitudes.
-setInterval(()=>{
- if(equalizer.limiter&&!analyser){analyser=equalizer.context.createAnalyser();analyser.fftSize=1024;analyser.smoothingTimeConstant=.8;equalizer.limiter.connect(analyser);data=new Uint8Array(analyser.frequencyBinCount);}
- const levels=Array(24).fill(0);
- if(analyser&&!audio.paused){analyser.getByteFrequencyData(data);for(let i=0;i<24;i++)levels[i]=data[Math.min(data.length-1,Math.floor(Math.pow(i/23,1.9)*300))];}
- window.desktop.publishSpectrum?.(levels);
-},100);
 
 function stationGlyph(kind){
  const ns='http://www.w3.org/2000/svg',s=document.createElementNS(ns,'svg');s.setAttribute('viewBox','0 0 32 32');s.setAttribute('class','stationGlyph');s.setAttribute('aria-hidden','true');

@@ -451,7 +451,26 @@ const OrbitPlaylists = (() => {
     autoToggle.checked = autoEnabled;
   }
 
+  function paintWaveCards() {
+    const shelf = byId('wavePicks');
+    if (!shelf) return;
+    const keys = ['day_energy', 'deep_dive', 'around_favorite', 'new_horizons'];
+    const picks = keys.map(key => cards.find(playlist => playlist.systemKey === key)).filter(Boolean);
+    const visible = document.documentElement.dataset.shell === 'ryoku' && !byId('wavePanel').hidden;
+    shelf.hidden = !visible || picks.length === 0;
+    if (!shelf.hidden) byId('waveCards').replaceChildren(...picks.map(renderCard));
+  }
+
+  function syncWaveCards() {
+    const wave = byId('wavePanel');
+    if (wave && !wave.hidden && document.documentElement.dataset.shell === 'ryoku' && !loaded) {
+      void loadCards();
+    }
+    paintWaveCards();
+  }
+
   function paintCards() {
+    paintWaveCards();
     if (!cardsBox) return;
     cardsBox.replaceChildren();
     if (!cards.length) {
@@ -474,6 +493,7 @@ const OrbitPlaylists = (() => {
 
   function renderCard(playlist) {
     const card = el('article', 'orbitCard');
+    if (playlist.systemKey) card.dataset.systemKey = playlist.systemKey;
     const nameText = playlist.name || pair('Без названия', 'Untitled');
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
@@ -1465,8 +1485,14 @@ const OrbitPlaylists = (() => {
       observer.observe(rows, { childList: true });
     }
 
+    const wavePanel = byId('wavePanel');
+    if (wavePanel && typeof MutationObserver === 'function') {
+      new MutationObserver(syncWaveCards).observe(wavePanel, { attributes: true, attributeFilter: ['hidden'] });
+    }
+    window.addEventListener('orbita-appearance', syncWaveCards);
     window.addEventListener('orbita-language', () => {
       paintLabels();
+      paintWaveCards();
       if (mode === 'cards') {
         paintCards();
         paintAuto();
@@ -1483,6 +1509,7 @@ const OrbitPlaylists = (() => {
     window.desktop?.onPlaylistsUpdated?.(() => {
       if (mode === 'cards') void loadCards(true);
       else if (mode === 'list' && current && !readOnly) void reloadCurrent();
+      else if (byId('wavePicks') && !byId('wavePicks').hidden) void loadCards(true);
     });
     window.desktop?.onPlaylistProgress?.((value) => handleProgress(value));
 

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="prev" viewBox="0 0 24 24">
+    <path d="M17 5 8 12l9 7zM5 5v14"/>
+  </symbol>
+  <symbol id="next" viewBox="0 0 24 24">
+    <path d="m7 5 9 7-9 7zM19 5v14"/>
+  </symbol>
+  <symbol id="queue" viewBox="0 0 24 24">
+    <path d="M8 5h13M8 12h13M8 19h13M3 5h.1M3 12h.1M3 19h.1"/>
+  </symbol>
+  <symbol id="volume" viewBox="0 0 24 24">
+    <path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12"/>
+  </symbol>
+  <symbol id="quality" viewBox="0 0 24 24">
+    <path d="M3 10v4m4-8v12m5-15v18m5-13v8m4-5v2"/>
+  </symbol>
+</svg>

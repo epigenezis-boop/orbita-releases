@@ -1,0 +1,665 @@
+@font-face {
+  font-family: Ryoku Inter;
+  src: url('fonts/Inter-Variable.ttf') format('truetype');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Ryoku Manrope;
+  src: url('fonts/Manrope-Variable.ttf') format('truetype');
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+.ryokuIcon, .ryokuOnly, .miniBrandIcon, .miniQuality { display: none; }
+
+[data-visualizer="false"] :is(#visualizer, #miniSpectrum) { display: none; }
+
+.appearanceFields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px 18px;
+}
+
+.appearanceFields label { display: grid; gap: 7px; }
+.appearanceFields select { width: 132px; }
+.appearanceFields .appearanceCheck { display: flex; align-items: center; padding: 10px 0; }
+#appearanceStatus:empty { display: none; }
+.settingsRelease { font-size: .46em; letter-spacing: 0; color: var(--muted); }
+
+:root[data-shell="ryoku"] {
+  color-scheme: dark;
+  --page: #11131e;
+  --surface: #202334;
+  --surface2: #2b2d42;
+  --edge: #746c84;
+  --soft-edge: #d7c7eb29;
+  --ink: #fff2e2;
+  --cream: #fff0dc;
+  --text: var(--ink);
+  --muted: #bfbaca;
+  --teal: #77e4db;
+  --orange: #ff937a;
+  --rail: clamp(212px, 16vw, 258px);
+  --gutter: clamp(19px, 2.1vw, 36px);
+  --deck: 103px;
+  --art: url('ryoku-art/landscape-dark.webp');
+  --horizon: url('ryoku-art/widget-dark.webp');
+  --wash: #1b1d30;
+  --glass: linear-gradient(145deg, #2c2b409e, #1c1e2aa6);
+  --button: linear-gradient(160deg, #ffffff13, #65526820);
+  --primary: linear-gradient(113deg, #ff766e 0%, #ff9677 56%, #ffcea0 100%);
+  --primary-ink: #231725;
+  --warm-glow: #ee67574a;
+  --sky-scrim: #181d31;
+  --track: #ae9fa76b;
+  --drop: 0 12px 30px #07091045;
+  --highlight: inset 0 1px 0 #ffefee1c;
+  --rim: linear-gradient(90deg, #ee4b68, #ff8058 33%, #ffe0a4 66%, #ff986c 82%, #ed5866);
+  --radius: 19px;
+  --body-font: 'Ryoku Inter', 'Segoe UI', sans-serif;
+  --heading-font: 'Ryoku Manrope', 'Segoe UI', sans-serif;
+}
+
+:root[data-shell="ryoku"][data-ryoku-theme="light"] {
+  color-scheme: light;
+  --page: #f4e9e4;
+  --surface: #f7ece6;
+  --surface2: #efdfd8;
+  --edge: #a28176;
+  --soft-edge: #7b52432d;
+  --ink: #302725;
+  --cream: #352b2a;
+  --muted: #6b5a58;
+  --teal: #126761;
+  --orange: #a73839;
+  --art: url('ryoku-art/landscape-light.webp');
+  --horizon: url('ryoku-art/widget-light.webp');
+  --wash: #f2e1d9;
+  --glass: linear-gradient(152deg, #fff8f2c9, #f1e0d9cf);
+  --button: linear-gradient(160deg, #fff9f5e0, #ebd9d2ba);
+  --primary: linear-gradient(117deg, #ffac8b, #ee8371 65%, #ed7467);
+  --primary-ink: #351d22;
+  --warm-glow: #a6453f38;
+  --sky-scrim: #f7e9e2;
+  --track: #ac8e8782;
+  --drop: 0 10px 26px #70453a22;
+  --highlight: inset 0 1px 0 #fffaf5dc;
+}
+
+[data-shell="ryoku"] {
+  scrollbar-color: var(--track) transparent;
+  scrollbar-width: thin;
+}
+[data-shell="ryoku"] body {
+  min-height: 100vh;
+  background: radial-gradient(ellipse at 58% 0%, var(--wash), transparent 65%) var(--page);
+  color: var(--ink);
+  font-family: var(--body-font) !important;
+}
+
+[data-shell="ryoku"] body :is(button, input, select, textarea, span, p, strong, small, label, summary, code, output) {
+  font-family: var(--body-font) !important;
+}
+[data-shell="ryoku"] body :is(h1, h2, h3, .wordmark) {
+  font-family: var(--heading-font) !important;
+  font-weight: 800;
+  letter-spacing: -.035em;
+}
+[data-shell="ryoku"] button, [data-shell="ryoku"] select {
+  border-radius: 999px;
+  border-color: var(--soft-edge);
+  color: var(--ink);
+  background: var(--button);
+  box-shadow: var(--highlight);
+  transition: border-color .18s, background-color .18s, box-shadow .18s, transform .18s;
+}
+
+[data-shell="ryoku"] button:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--orange) 58%, transparent);
+}
+
+[data-shell="ryoku"] body .primary {
+  border: 1px solid #fff2d77a;
+  background: var(--primary) !important;
+  color: var(--primary-ink) !important;
+  font-weight: 750;
+  box-shadow: var(--highlight), 0 4px 14px var(--warm-glow);
+}
+
+[data-shell="ryoku"] :is(input, textarea, select):focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+[data-shell="ryoku"] input:is([type="checkbox"], [type="range"]) { accent-color: var(--orange); }
+
+[data-shell="ryoku"] .ryokuIcon {
+  display: inline-block;
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+[data-shell="ryoku"] body .sidebar {
+  z-index: 3;
+  padding: 29px 13px 14px 17px;
+  border-radius: 0 27px 24px 0;
+  background: var(--glass), var(--page) !important;
+  isolation: isolate;
+}
+[data-shell="ryoku"] .sidebar::before {
+  width: 5px;
+  height: 152px;
+  border: 0;
+  border-radius: 0 0 4px 0;
+  background: linear-gradient(#ee4b68 0 20%, #ff7656 20% 42%, #ffb56b 42% 68%, #ffe5ba 68% 91%, #ff985e 91%);
+}
+[data-shell="ryoku"] .sidebar::after {
+  content: '';
+  z-index: -1;
+  position: absolute;
+  inset: auto 0 7% 0;
+  height: 42%;
+  pointer-events: none;
+  opacity: .42;
+  background: var(--horizon) right bottom / auto 82% no-repeat;
+  mask-image: linear-gradient(transparent, #000 42%, #000 71%, transparent);
+}
+[data-shell="ryoku"] .brand { gap: 10px; margin-bottom: 31px; }
+[data-shell="ryoku"] .brand img { width: 38px; height: 38px; }
+[data-shell="ryoku"] .brand .wordmark { font-size: clamp(23px, 2.15vw, 31px); letter-spacing: .09em; }
+[data-shell="ryoku"] .brand .releaseMark { display: none; }
+[data-shell="ryoku"] body .sidebar .nav { min-height: 43px; border-radius: 13px; color: var(--ink); }
+[data-shell="ryoku"] body .sidebar .nav span,
+[data-shell="ryoku"] body .sidebar :is(.sideLabel, .playlistDisclosure > summary) { font-family: var(--body-font) !important; }
+[data-shell="ryoku"] body .sidebar .nav span { overflow-wrap: normal; font-size: 13px; }
+[data-shell="ryoku"] body .sidebar .nav.active {
+  background: linear-gradient(110deg, #ff886447, #eb997c14) !important;
+  border-color: #ee89694d;
+  box-shadow: inset 2px 0 var(--orange);
+}
+[data-shell="ryoku"] :is(#accountBtn, .playlistDisclosure) { border-radius: 15px; }
+
+[data-shell="ryoku"] body main > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border: 0;
+}
+[data-shell="ryoku"] body header #searchForm {
+  order: -1;
+  width: min(660px, 78%);
+  max-width: none;
+  flex: 1 1 570px;
+  grid-template-columns: 41px minmax(0, 1fr);
+  background: var(--glass);
+  border-radius: 999px;
+  box-shadow: var(--highlight), var(--drop);
+  padding-left: 6px;
+}
+[data-shell="ryoku"] body #search {
+  border: 0;
+  background: transparent;
+  padding-left: 3px;
+}
+[data-shell="ryoku"] #search::placeholder { color: var(--muted); opacity: 1; }
+[data-shell="ryoku"] #searchForm button {
+  order: -1;
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0 10px;
+  background: transparent;
+  box-shadow: none;
+}
+[data-shell="ryoku"] body #visualizer {
+  flex: 0 1 220px;
+  width: 220px;
+  max-width: 29%;
+  height: 34px;
+  margin-left: auto;
+}
+[data-shell="ryoku"] body .atariRibbon {
+  height: 1px !important;
+  margin: 14px 0 19px;
+  background: var(--rim);
+  opacity: .46;
+}
+
+[data-shell="ryoku"] body #wavePanel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 7px;
+  min-height: clamp(250px, 25vw, 350px);
+  padding: 32px clamp(26px, 3.4vw, 56px);
+  border: 1px solid var(--soft-edge);
+  border-radius: 24px;
+  background:
+    linear-gradient(90deg, var(--sky-scrim) 1%, color-mix(in srgb, var(--sky-scrim), transparent 8%) 24%, transparent 68%),
+    var(--art) right center / cover no-repeat !important;
+  box-shadow: var(--drop);
+}
+[data-shell="ryoku"] #wavePanel .waveBackdrop { display: none; }
+[data-shell="ryoku"] #wavePanel .waveCopy { min-height: 0; flex: none; padding: 0; }
+[data-shell="ryoku"] body #wavePanel h2 { font-size: clamp(37px, 4.1vw, 67px); line-height: 1.03; margin: 9px 0 11px; }
+[data-shell="ryoku"] body #waveStatus { font: 500 14px var(--body-font) !important; margin: 0; color: var(--muted); }
+[data-shell="ryoku"] .waveCopy .eyebrow { color: var(--ink); font-weight: 700; font-size: 10px; max-width: none; }
+[data-shell="ryoku"] .waveControl { max-width: 455px; padding-top: 13px; }
+[data-shell="ryoku"] .waveControl .waveActions { flex-wrap: wrap; }
+[data-shell="ryoku"] .waveControl .waveActions button { padding: 11px 15px; font-size: 12px; min-height: 44px; }
+[data-shell="ryoku"] .waveControl .waveSettings { max-width: 400px; color: var(--ink); }
+[data-shell="ryoku"] .moodEditor { background: var(--surface); border: 1px solid var(--soft-edge); border-radius: 15px; padding: 14px; }
+
+[data-shell="ryoku"] body :is(.sectionHead h2, .orbitHead h2) { font-size: clamp(26px, 2.5vw, 36px); }
+[data-shell="ryoku"] body :is(#localPanel:not([hidden]), #folders:not([hidden]), .empty, .settingsCard, dialog, .orbitMix, .albumHero) {
+  border: 1px solid var(--soft-edge);
+  border-radius: var(--radius);
+  background: var(--glass), var(--surface) !important;
+  box-shadow: var(--highlight), var(--drop);
+}
+[data-shell="ryoku"] body .row { border-radius: 12px; }
+[data-shell="ryoku"] body .row .cover { border-radius: 8px; }
+[data-shell="ryoku"] body .row strong { font: 650 14px/1.4 var(--body-font) !important; }
+[data-shell="ryoku"] body .row :is(small, .album, .length, .num) { font-family: var(--body-font) !important; }
+[data-shell="ryoku"] :is(.albumCard, .albumArtistEntry, .orbitMenuPanel, .contextMenu) {
+  border-radius: 16px;
+  border-color: var(--soft-edge);
+  background: var(--glass), var(--surface);
+  box-shadow: var(--highlight), var(--drop);
+}
+[data-shell="ryoku"] .albumCard :is(img,.albumArtwork) { border-radius: 10px; }
+[data-shell="ryoku"] body .orbitMix {
+  background:
+    linear-gradient(90deg, var(--surface) 18%, color-mix(in srgb, var(--surface) 84%, transparent) 55%, transparent),
+    var(--horizon) right 55% / auto 185% no-repeat, var(--surface) !important;
+  padding: 18px 23px;
+}
+[data-shell="ryoku"] .orbitMix h3 { font-size: 21px; }
+[data-shell="ryoku"] .orbitGrid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 243px), 1fr)); gap: 15px; }
+[data-shell="ryoku"] .orbitCard {
+  --cover-art: none;
+  padding: 0 0 13px;
+  gap: 8px;
+  border-radius: var(--radius);
+  background: var(--glass), var(--surface);
+  box-shadow: var(--highlight), var(--drop);
+}
+[data-shell="ryoku"] .orbitCard[data-system-key="day_energy"] { --cover-art: url('ryoku-art/energy.webp'); }
+[data-shell="ryoku"] .orbitCard[data-system-key="deep_dive"] { --cover-art: url('ryoku-art/deep.webp'); }
+[data-shell="ryoku"] .orbitCard[data-system-key="retro_future"] { --cover-art: url('ryoku-art/retro.webp'); }
+[data-shell="ryoku"] .orbitCard[data-system-key="new_horizons"] { --cover-art: url('ryoku-art/horizons.webp'); }
+[data-shell="ryoku"] .orbitCard[data-system-key="mix_day"] { --cover-art: url('ryoku-art/daily.webp'); }
+[data-shell="ryoku"] .orbitCard[data-system-key="around_favorite"] { --cover-art: url('ryoku-art/favorite.webp'); }
+[data-shell="ryoku"] .orbitCard[data-system-key="weekly_discoveries"] { --cover-art: url('ryoku-art/discoveries.webp'); }
+[data-shell="ryoku"] .orbitCardTop { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+[data-shell="ryoku"] .orbitCover {
+  position: relative;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2.25;
+  border: 0;
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+  background: radial-gradient(ellipse at 67% 28%, var(--warm-glow), transparent 70%), var(--surface2);
+}
+[data-shell="ryoku"] .orbitCover img { position: absolute; inset: 0; }
+[data-shell="ryoku"] .orbitCard[data-system-key] .orbitCover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--cover-art) center / cover no-repeat;
+}
+[data-shell="ryoku"] .orbitCardName { font-size: 15px; font-weight: 750; }
+[data-shell="ryoku"] .orbitCardMeta { font-size: 11px; }
+[data-shell="ryoku"] .orbitCard > :not(.orbitCardTop), [data-shell="ryoku"] .orbitCardCopy { margin-inline: 12px; }
+[data-shell="ryoku"] .orbitCardActions > .orbitPlay {
+  background: var(--primary);
+  border-color: #fff0d665;
+  color: var(--primary-ink) !important;
+  font-weight: 700;
+}
+[data-shell="ryoku"] .orbitCard:hover { border-color: var(--orange); }
+[data-shell="ryoku"] .settingsPage .classicPalette { display: none; }
+[data-shell="ryoku"] .settingsPage .appearanceCard {
+  background: linear-gradient(90deg, var(--surface) 56%, transparent), var(--horizon) right 48% / auto 175% no-repeat !important;
+}
+[data-shell="ryoku"] .settingsPage .appearanceFields { align-items: flex-start; }
+[data-shell="ryoku"] .settingsPage .appearanceFields .appearanceCheck { align-self: flex-end; }
+
+[data-shell="ryoku"] body .player {
+  inset: auto 7px 6px;
+  height: calc(var(--deck) - 5px);
+  grid-template-columns: minmax(185px, 1fr) minmax(280px, 1.38fr) minmax(204px, 1fr);
+  gap: clamp(12px, 2vw, 29px);
+  padding: 9px 21px;
+  border: 1px solid var(--soft-edge);
+  border-top-color: #f6958066;
+  border-radius: 19px;
+  background: linear-gradient(90deg, var(--page) 27%, #151724e6 69%, #161824cf), var(--horizon) right 64% / 61% auto no-repeat, var(--page) !important;
+  box-shadow: var(--highlight), 0 -6px 26px #120a152b;
+  isolation: isolate;
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] body .player {
+  background: linear-gradient(#f6e8dfbf, #f6e8dfc9), var(--horizon) right 65% / cover !important;
+}
+[data-shell="ryoku"] body .player::before { top: -1px; width: calc(100% - 36px); left: 18px; height: 1px; background: var(--rim); }
+[data-shell="ryoku"] body .now .cover { width: 59px; height: 59px; border-radius: 10px; flex-shrink: 0; box-shadow: var(--drop); }
+[data-shell="ryoku"] body .now strong { font: 750 15px/1.4 var(--body-font) !important; }
+[data-shell="ryoku"] body .now span { font: 500 12px/1.4 var(--body-font) !important; }
+[data-shell="ryoku"] body .player .controls button {
+  background: var(--button) !important;
+  border-color: var(--soft-edge) !important;
+  border-radius: 13px !important;
+  width: 38px;
+  height: 34px !important;
+}
+[data-shell="ryoku"] body .player .controls .play {
+  width: 62px !important;
+  height: 42px !important;
+  background: var(--primary) !important;
+  color: var(--primary-ink) !important;
+  border: 1px solid #fff2d7a5 !important;
+  box-shadow: var(--highlight), 0 3px 15px var(--warm-glow) !important;
+}
+[data-shell="ryoku"] body .player .qualityDisplay {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--teal), transparent 55%);
+  color: var(--teal);
+}
+[data-shell="ryoku"] body #actualQuality { color: inherit; padding: 0; background: transparent; border: 0; box-shadow: none; min-width: 0; }
+[data-shell="ryoku"] .volumeGlyph > span { display: none; }
+[data-shell="ryoku"] .volumeGlyph { display: inline-flex; align-items: center; }
+[data-shell="ryoku"] #eqButton { border-radius: 100px; border-color: var(--soft-edge); padding: 7px; }
+
+[data-shell="ryoku"] :is(.player, .miniPlayer) :is(#seek, #volume) {
+  appearance: none;
+  height: 5px;
+  border: 0;
+  border-radius: 100px;
+  background: linear-gradient(90deg, #eb6b60, #f68b65 52%, #ffc28c) 0 / var(--fill, 0%) 100% no-repeat, var(--track);
+  box-shadow: inset 0 1px 1px #27151f33;
+}
+[data-shell="ryoku"] :is(.player, .miniPlayer) #volume { --fill: 70%; }
+[data-shell="ryoku"] :is(.player, .miniPlayer) input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border: 1px solid #ffdfbd96;
+  border-radius: 100%;
+  background: #f58a72;
+  box-shadow: 0 2px 6px #3b171d50;
+}
+
+.ryokuBar { display: none !important; }
+
+[data-shell="ryoku"] .miniPlayer {
+  --cover-size: clamp(66px, 13.5vw, 89px);
+  margin: 0;
+  padding: 16px 21px;
+  height: 100vh;
+  border: 1px solid var(--soft-edge);
+  border-radius: 25px;
+  background: var(--glass), var(--page) !important;
+  position: relative;
+  isolation: isolate;
+  font-size: 13px;
+  box-shadow: inset 0 1px 0 #ffe8db44, inset 0 -2px 14px var(--warm-glow);
+}
+[data-shell="ryoku"] .miniPlayer::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 30%;
+  opacity: .87;
+  pointer-events: none;
+  background: var(--horizon) right 43% / min(92%, 600px) auto no-repeat;
+  mask-image: linear-gradient(90deg, transparent 10%, #000 57%), linear-gradient(#000 0 62%, transparent 100%);
+  mask-composite: intersect;
+}
+[data-shell="ryoku"] .miniPlayer :is(header, main, footer) { background: transparent !important; }
+[data-shell="ryoku"] .miniPlayer header { height: 31px; }
+[data-shell="ryoku"] .miniPlayer header > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 800 17px var(--heading-font) !important;
+  letter-spacing: .12em;
+}
+[data-shell="ryoku"] .miniBrandIcon {
+  display: block;
+  border: 0;
+  border-radius: 8px;
+  width: 29px;
+  height: 29px;
+}
+[data-shell="ryoku"] .miniPlayer header button {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface), transparent 24%);
+  padding: 0;
+  width: 29px;
+  height: 28px;
+}
+[data-shell="ryoku"] .miniPlayer .windowButtons { gap: 5px; }
+[data-shell="ryoku"] .miniPlayer .ribbon {
+  position: absolute;
+  top: 21px;
+  height: 99px;
+  left: 0;
+  margin: 0;
+  width: 4px;
+  border-radius: 0 5px 5px 0;
+  background: linear-gradient(#ed4b65 27%, #ff835a 27% 54%, #ffb271 54% 77%, #ffe1b0 77% 92%, #ff9864 92%);
+}
+[data-shell="ryoku"] .miniPlayer main {
+  display: grid;
+  grid-template-columns: var(--cover-size) minmax(0, 1fr);
+  column-gap: 15px;
+  row-gap: 13px;
+  margin-top: 13px;
+}
+[data-shell="ryoku"] .miniPlayer #cover {
+  grid-area: 1 / 1;
+  width: var(--cover-size);
+  height: var(--cover-size);
+  border: 1px solid var(--soft-edge);
+  border-radius: 12px;
+  box-shadow: var(--drop);
+}
+[data-shell="ryoku"] .miniPlayer .info { display: contents; }
+[data-shell="ryoku"] .miniPlayer .info > :is(strong, #artist) { grid-column: 2; grid-row: 1; align-self: start; }
+[data-shell="ryoku"] .miniPlayer #title {
+  max-width: 57%;
+  padding-right: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 800 clamp(16px, 3.55vw, 23px)/1.15 var(--heading-font) !important;
+  color: var(--ink);
+}
+[data-shell="ryoku"] .miniPlayer #artist {
+  max-width: 53%;
+  margin-top: 29px;
+  font: 500 13px/1.25 var(--body-font) !important;
+  color: var(--muted);
+}
+[data-shell="ryoku"] .miniPlayer .controls > .miniQuality:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  grid-column: 6;
+  justify-self: end;
+  align-self: center;
+  white-space: nowrap;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--teal), transparent 57%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface), transparent 24%);
+  color: var(--teal);
+}
+[data-shell="ryoku"] .miniQuality .ryokuIcon { width: 15px; height: 15px; }
+[data-shell="ryoku"] .miniPlayer .controls {
+  grid-area: 2 / 1 / 2 / -1;
+  display: grid;
+  grid-template-columns: minmax(68px, 1fr) 45px 59px 45px 34px minmax(86px, max-content) minmax(77px, 100px);
+  gap: 8px;
+}
+[data-shell="ryoku"] .miniPlayer .controls button {
+  width: auto;
+  height: 39px;
+  border-color: var(--soft-edge);
+  border-radius: 13px;
+  font-weight: 650;
+}
+[data-shell="ryoku"] .miniPlayer .controls #play {
+  min-width: 0;
+  width: 100%;
+  height: 41px;
+  padding: 0;
+  background: var(--primary);
+  color: var(--primary-ink);
+  border-color: #ffedc6ba;
+  box-shadow: var(--highlight), 0 3px 13px var(--warm-glow);
+}
+[data-shell="ryoku"] .miniPlayer .controls #miniQueue {
+  display: flex;
+  justify-self: start;
+  align-items: center;
+  padding-inline: 10px;
+  gap: 6px;
+}
+html:not([data-shell="ryoku"]) #miniQueue { display: none; }
+[data-shell="ryoku"] .miniPlayer #like { color: var(--teal); }
+[data-shell="ryoku"] .miniPlayer label { grid-column: 7; margin: 0; justify-content: end; color: var(--ink); }
+[data-shell="ryoku"] .miniPlayer #volume { width: min(75px, 70%); }
+[data-shell="ryoku"] :is(.miniVolumeNote, .classicGlyph) { display: none; }
+[data-shell="ryoku"] .miniPlayer #cover[src="icon.png"] { content: url('ryoku-icon.svg'); }
+[data-shell="ryoku"] .miniPlayer footer { gap: 12px; margin-top: 13px; }
+[data-shell="ryoku"] .miniPlayer footer span { font: 600 11px var(--body-font) !important; }
+[data-shell="ryoku"] #miniSpectrum {
+  position: absolute;
+  top: 53px;
+  right: 12%;
+  left: 59%;
+  height: 58px;
+  align-items: center;
+  min-width: 0;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 1;
+}
+[data-shell="ryoku"] #miniSpectrum i {
+  height: 45px;
+  min-width: 1px;
+  max-width: 2px;
+  border-radius: 999px;
+  transform: scaleY(0);
+  background: linear-gradient(#ffd092, #fb8c6d 43%, #eb5961);
+  box-shadow: 0 0 7px #ff745b9c;
+}
+[data-shell="ryoku"] #miniSpectrum .ryokuBar { display: block !important; }
+[data-shell="ryoku"][data-visualizer="false"] body #miniSpectrum { display: none; }
+
+@media (max-width: 1130px) {
+  [data-shell="ryoku"] body .player { gap: 13px; padding-inline: 15px; }
+  [data-shell="ryoku"] body #wavePanel:not([hidden]) { background-position: 78% center; }
+}
+
+@media (max-width: 580px) {
+  [data-shell="ryoku"] .miniPlayer .controls {
+    grid-template-columns: minmax(31px, 1fr) 31px 49px 31px 30px minmax(48px, 1fr) minmax(50px, .8fr);
+    gap: 5px;
+  }
+  [data-shell="ryoku"] .miniPlayer #miniQueue span { display: none; }
+  [data-shell="ryoku"] .miniPlayer #miniQueue { padding-inline: 8px; }
+  [data-shell="ryoku"] .miniPlayer .controls > .miniQuality { padding-inline: 5px; font-size: 11px; }
+  [data-shell="ryoku"] .miniPlayer .miniQuality svg { display: none; }
+}
+
+@media (max-height: 750px) {
+  [data-shell="ryoku"] body .sidebar { padding-top: 17px; }
+  [data-shell="ryoku"] .brand { margin-bottom: 22px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-shell="ryoku"] :is(button, .orbitCard, .albumCard) { transition: none; }
+}
+
+[data-shell="ryoku"] #wavePicks:not([hidden]) { display: block; }
+[data-shell="ryoku"] #wavePicks .orbitGrid { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 11px; }
+[data-shell="ryoku"] #wavePicks .wavePicksHead { margin: 25px 0 10px; }
+[data-shell="ryoku"] #wavePicks h2 { font-size: 25px; }
+@media (max-width: 1160px) {
+  [data-shell="ryoku"] #wavePicks .orbitGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+[data-shell="ryoku"][data-ryoku-theme="light"] .player {
+  --dock-ink: #4d403e;
+  --dock-coral: #9e3837;
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] body .player .controls button:not(.play) {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: var(--dock-ink) !important;
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] body .player .controls button:not(.play):hover,
+[data-shell="ryoku"][data-ryoku-theme="light"] body .player .controls button[aria-pressed="true"]:not(.play) {
+  background: #eda28d54 !important;
+  border-color: #b5584669 !important;
+  color: var(--dock-coral) !important;
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] body .player .controls .play,
+[data-shell="ryoku"][data-ryoku-theme="light"] .miniPlayer .controls #play {
+  background: linear-gradient(123deg, #ed896e, #d95f5a 75%, #c94c4b) !important;
+  color: #fffaf5 !important;
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] .player .qualityDisplay {
+  padding: 5px 10px;
+  border-color: #93665a35;
+  background: linear-gradient(165deg, #fff5eedb, #ead9d1b8);
+  box-shadow: var(--highlight), 0 3px 7px #8c5c4625;
+  color: var(--dock-ink);
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] body .player #eqButton,
+[data-shell="ryoku"][data-ryoku-theme="light"] body .player #eqButton.eqOn {
+  background: var(--button) !important;
+  border-color: var(--soft-edge) !important;
+  color: var(--dock-ink) !important;
+  box-shadow: var(--highlight);
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] body .player #eqButton.eqOn {
+  background: #edaa975f !important;
+  border-color: #bf665659 !important;
+  color: var(--dock-coral) !important;
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] .player :is(.volumeGlyph, #nowHeart button) {
+  color: var(--dock-ink);
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] body .player #nowHeart button[aria-pressed="true"] {
+  color: var(--dock-coral);
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] :is(.player, .miniPlayer) :is(#seek, #volume) {
+  background: linear-gradient(90deg, #df755f, #c9514d) 0 / var(--fill, 0%) 100% no-repeat, var(--track);
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] :is(.player, .miniPlayer) input[type="range"]::-webkit-slider-thumb {
+  background: #db6a5b;
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] .miniPlayer .controls > .miniQuality,
+[data-shell="ryoku"][data-ryoku-theme="light"] .miniPlayer #like {
+  color: #493b38;
+  border-color: #93665a40;
+}
+[data-shell="ryoku"][data-ryoku-theme="light"] .miniPlayer #like[aria-pressed="true"] {
+  color: #a73839;
+}

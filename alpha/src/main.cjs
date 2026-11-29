@@ -25,9 +25,29 @@ const {LocalLibrary}=require('./local-library.cjs');const {MediaBroker}=require(
 protocol.registerSchemesAsPrivileged([{scheme:'volna-media',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}}]);
 const diagnostics=new (require('./diagnostics.cjs').Diagnostics)();let localLibrary,media,loudnessStore,playbackStore,streamGeneration=0,streamRequests;
 const authChildren=new Set();
+// Keep window labels separate from the installation identity used by NSIS and Windows.
+const titleFor=section=>i18n.t(section).replace('Orbita Alpha','Orbita 2.0 Beta');
+
 let updates;let discovery;let settingsWindow;let win,auth,web,api,tray,mini,modes,playerState={paused:true,volume:.7,time:0,duration:0},quitting=false;let lastMiniCover;let musicGraph,playbackTracker,taste,playlistDiscovery,playlistService,playlistScheduler,albumService,albumScheduler,profileBackup;
 function sendMiniState(force=false){if(!mini||mini.isDestroyed())return;const packet={...playerState};if(!force&&packet.cover===lastMiniCover)delete packet.cover;else lastMiniCover=packet.cover;mini.webContents.send('widget-state',packet);}
 const widgetUI=pathToFileURL(path.join(__dirname,'widget.html')).href;const ui=pathToFileURL(path.join(__dirname,'index.html')).href;
+const settingsUI=pathToFileURL(path.join(__dirname,'settings.html')).href;
+function isSurface(sender, window, url) {
+ const frame=sender.senderFrame;
+ return !!window&&!window.isDestroyed()&&sender.sender===window.webContents&&frame&&frame===window.webContents.mainFrame&&frame.url===url;
+}
+const appearance=new (require('./appearance-store.cjs').AppearanceStore)(path.join(profileData,'orbita-appearance.json'));
+ipcMain.on('appearance-current',event=>{
+ event.returnValue=[ [win,ui], [mini,widgetUI], [settingsWindow,settingsUI] ].some(([window,url])=>isSurface(event,window,url))?appearance.value:null;
+});
+const surfaceIcon=()=>path.join(__dirname,appearance.value.shell==='ryoku'?'ryoku-icon.png':'icon.png');
+function publishSpectrumVisibility(){
+ if(!win||win.isDestroyed()||!mini||mini.isDestroyed())return;
+ const enabled=appearance.value.visualizer;
+ const widgetVisible=enabled&&mini.isVisible();
+ win.webContents.send('spectrum-visibility',{main:enabled&&win.isVisible()&&!win.isMinimized(),widget:widgetVisible});
+ mini.webContents.send('spectrum-visibility',widgetVisible);
+}
 const vault=()=>path.join(app.getPath('userData'),'account.bin');
 const prefs={contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true};
 function stored(){try{return safeStorage.decryptString(fs.readFileSync(vault()));}catch{return null;}}
@@ -58,16 +78,18 @@ app.whenReady().then(async()=>{
  streamRequests=new (require('./stream-requests.cjs').StreamRequests)((id,q)=>api.stream(id,q,true),{blocked:blockedStream,changed:error=>{try{if(error)fs.writeFileSync(limitFile,JSON.stringify({blocked:true,time:new Date().toISOString()}));else fs.rmSync(limitFile,{force:true});}catch{diagnostics.add('stream-guard',{stage:'persistence-error'});}},event:stage=>diagnostics.add('stream-guard',{stage})});
  handle('stream-unblock',()=>{streamRequests.unblock();return true;});
  const workArea=screen.getPrimaryDisplay().workArea;
- win=new BrowserWindow({width:Math.min(1440,workArea.width),height:Math.min(940,workArea.height),minWidth:1050,minHeight:700,backgroundColor:'#12141d',title:i18n.t('Orbita Alpha — музыкальная станция'),icon:path.join(__dirname,'icon.png'),autoHideMenuBar:true,webPreferences:{...prefs,backgroundThrottling:false,preload:path.join(__dirname,'preload.cjs')}});harden(win);win.loadFile(path.join(__dirname,'index.html'));Menu.setApplicationMenu(null);
+ win=new BrowserWindow({width:Math.min(1440,workArea.width),height:Math.min(940,workArea.height),minWidth:1050,minHeight:700,backgroundColor:'#12141d',title:titleFor('Orbita Alpha — музыкальная станция'),icon:surfaceIcon(),autoHideMenuBar:true,webPreferences:{...prefs,backgroundThrottling:false,preload:path.join(__dirname,'preload.cjs')}});harden(win);win.loadFile(path.join(__dirname,'index.html'));Menu.setApplicationMenu(null);
+ const widgetSize=()=>appearance.value.shell==='ryoku'?{width:660,height:266}:{width:420,height:188};
  const widgetPrefs=new (require('./widget-preferences.cjs').WidgetPreferences)(path.join(profileData,'orbita-widget.json'));
- mini=new BrowserWindow({width:420,height:188,show:false,frame:false,resizable:false,maximizable:false,minimizable:false,alwaysOnTop:widgetPrefs.value.alwaysOnTop,skipTaskbar:true,backgroundColor:'#252a40',title:i18n.t('Orbita Alpha — мини-плеер'),icon:path.join(__dirname,'icon.png'),webPreferences:{...prefs,preload:path.join(__dirname,'widget-preload.cjs')}});harden(mini);mini.loadFile(path.join(__dirname,'widget.html'));
+ mini=new BrowserWindow({...widgetSize(),show:false,frame:false,resizable:false,maximizable:false,minimizable:false,alwaysOnTop:widgetPrefs.value.alwaysOnTop,skipTaskbar:true,backgroundColor:'#252a40',title:titleFor('Orbita Alpha — мини-плеер'),icon:surfaceIcon(),webPreferences:{...prefs,backgroundThrottling:false,preload:path.join(__dirname,'widget-preload.cjs')}});harden(mini);mini.loadFile(path.join(__dirname,'widget.html'));
  const {installWindowModes,widgetPosition}=require('./window-modes.cjs');const {fitBounds}=require('./widget-preferences.cjs');
  let placed=false,adjusting=false,lastMainBounds=win.getBounds();
  for(const event of ['move','resize'])win.on(event,()=>{if(!win.isMinimized())lastMainBounds=win.getBounds();});
  function positionWidget(){
   const saved=!placed&&widgetPrefs.value.rememberPosition?widgetPrefs.value.bounds:null;
-  const candidate=saved|| (placed?mini.getBounds():widgetPosition(screen.getDisplayMatching(lastMainBounds).workArea));
-  const bounds=fitBounds(candidate,screen.getAllDisplays().map(d=>d.workArea));
+   const size=widgetSize();
+  const candidate=saved||(placed?mini.getBounds():widgetPosition(screen.getDisplayMatching(lastMainBounds).workArea,size.width,size.height));
+  const bounds=fitBounds({...candidate,...size},screen.getAllDisplays().map(d=>d.workArea),size);
   adjusting=true;try{mini.setBounds(bounds);}finally{adjusting=false;}placed=true;
  }
  let moveTimer;mini.on('move',()=>{if(adjusting||!placed)return;clearTimeout(moveTimer);moveTimer=setTimeout(()=>{if(!mini.isDestroyed())widgetPrefs.saveBounds(mini.getBounds());},200);});
@@ -77,17 +99,44 @@ app.whenReady().then(async()=>{
  mini.on('close',()=>{if(placed)widgetPrefs.saveBounds(mini.getBounds());});
  app.on('before-quit',()=>{if(placed&&!mini.isDestroyed())widgetPrefs.saveBounds(mini.getBounds());});
  modes=installWindowModes(win,mini,{isQuitting:()=>quitting,requestState:()=>{win.webContents.send('state-request');sendMiniState(true);},position:positionWidget});
+ for(const event of ['show','hide','minimize','restore']){
+  win.on(event,publishSpectrumVisibility);
+ }
+ mini.on('show',publishSpectrumVisibility);
+ mini.on('hide',()=>{
+  if(!mini.isDestroyed())mini.webContents.send('spectrum-visibility',false);
+  setImmediate(publishSpectrumVisibility);
+ });
+ win.webContents.on('did-finish-load',publishSpectrumVisibility);
+ ipcMain.handle('appearance-set',(event,key,value)=>{
+  if(!isSurface(event,settingsWindow,settingsUI))throw Error('Forbidden');
+  const changedShell=key==='shell'&&appearance.value.shell!==value;
+  const result=appearance.set(key,value);
+  if(changedShell){
+   if(placed)positionWidget();
+   const icon=surfaceIcon();
+   tray?.setImage(nativeImage.createFromPath(icon));
+   for(const window of [win,mini,settingsWindow]){
+    if(window&&!window.isDestroyed())window.setIcon(icon);
+   }
+  }
+  for(const window of [win,mini,settingsWindow]){
+   if(window&&!window.isDestroyed())window.webContents.send('appearance',result);
+  }
+  publishSpectrumVisibility();
+  return result;
+ });
  handle('widget-get',()=>widgetPrefs.snapshot());
  handle('widget-set',value=>{widgetPrefs.set(value);mini.setAlwaysOnTop(widgetPrefs.value.alwaysOnTop);if(placed)widgetPrefs.saveBounds(mini.getBounds());return widgetPrefs.snapshot();});
- ipcMain.on('player-state',(e,s)=>{if(quitting||win.isDestroyed()||mini.isDestroyed())return;if(e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||e.senderFrame.url!==ui||!s||typeof s!=='object')return;const number=(v,max)=>typeof v==='number'&&Number.isFinite(v)?Math.max(0,Math.min(v,max)):0;const cover=s.cover===undefined?playerState.cover:typeof s.cover==='string'&&s.cover.length<1500000&&(/^(https:\/\/|volna-media:\/\/cover\/[a-f0-9]{64}$|data:image\/(jpeg|png|webp);base64,)/.test(s.cover))?s.cover:'';playerState={trackId:typeof s.trackId==='string'&&/^(?:local-[\w-]+|\d{1,24})$/.test(s.trackId)?s.trackId:'',canLike:s.canLike===true,liked:s.liked===true,likePending:s.likePending===true,title:String(s.title||'').slice(0,500),artist:String(s.artist||'').slice(0,500),albumKey:/^\d{1,15}$/.test(String(s.albumKey||''))?String(s.albumKey):'',albumTrackIndex:Number.isSafeInteger(s.albumTrackIndex)&&s.albumTrackIndex>=0?s.albumTrackIndex:0,albumTrackCount:Number.isSafeInteger(s.albumTrackCount)&&s.albumTrackCount>0?s.albumTrackCount:0,paused:!!s.paused,time:number(s.time,1e8),duration:number(s.duration,1e8),volume:number(s.volume,1),cover};playbackTracker?.update({...s,trackId:playerState.trackId,title:playerState.title,artist:playerState.artist,paused:playerState.paused,time:playerState.time,duration:playerState.duration});try{if(albumService&&playerState.albumKey&&!playerState.paused)albumService.startSession({releaseGroupId:playerState.albumKey,trackTotal:playerState.albumTrackCount});albumService?.notePlayerState({trackId:playerState.trackId,albumKey:playerState.albumKey,albumTrackIndex:playerState.albumTrackIndex,albumTrackCount:playerState.albumTrackCount,paused:playerState.paused,time:playerState.time,duration:playerState.duration});}catch{}if(mini.isVisible())sendMiniState();});
+ ipcMain.on('player-state',(e,s)=>{if(quitting||win.isDestroyed()||mini.isDestroyed())return;if(e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||e.senderFrame.url!==ui||!s||typeof s!=='object')return;const number=(v,max)=>typeof v==='number'&&Number.isFinite(v)?Math.max(0,Math.min(v,max)):0;const cover=s.cover===undefined?playerState.cover:typeof s.cover==='string'&&s.cover.length<1500000&&(/^(https:\/\/|volna-media:\/\/cover\/[a-f0-9]{64}$|data:image\/(jpeg|png|webp);base64,)/.test(s.cover))?s.cover:'';playerState={trackId:typeof s.trackId==='string'&&/^(?:local-[\w-]+|\d{1,24})$/.test(s.trackId)?s.trackId:'',canLike:s.canLike===true,liked:s.liked===true,likePending:s.likePending===true,title:String(s.title||'').slice(0,500),artist:String(s.artist||'').slice(0,500),albumKey:/^\d{1,15}$/.test(String(s.albumKey||''))?String(s.albumKey):'',albumTrackIndex:Number.isSafeInteger(s.albumTrackIndex)&&s.albumTrackIndex>=0?s.albumTrackIndex:0,albumTrackCount:Number.isSafeInteger(s.albumTrackCount)&&s.albumTrackCount>0?s.albumTrackCount:0,paused:!!s.paused,time:number(s.time,1e8),duration:number(s.duration,1e8),volume:number(s.volume,1),quality:['HiFi · FLAC','HQ · 320','SQ · 128','ФАЙЛ','FILE'].includes(s.quality)?s.quality:'',cover};playbackTracker?.update({...s,trackId:playerState.trackId,title:playerState.title,artist:playerState.artist,paused:playerState.paused,time:playerState.time,duration:playerState.duration});try{if(albumService&&playerState.albumKey&&!playerState.paused)albumService.startSession({releaseGroupId:playerState.albumKey,trackTotal:playerState.albumTrackCount});albumService?.notePlayerState({trackId:playerState.trackId,albumKey:playerState.albumKey,albumTrackIndex:playerState.albumTrackIndex,albumTrackCount:playerState.albumTrackCount,paused:playerState.paused,time:playerState.time,duration:playerState.duration});}catch{}if(mini.isVisible())sendMiniState();});
  ipcMain.on('player-spectrum',(e,levels)=>{if(quitting||win.isDestroyed()||mini.isDestroyed()||!mini.isVisible())return;if(e.sender!==win.webContents||e.senderFrame!==win.webContents.mainFrame||e.senderFrame.url!==ui||!Array.isArray(levels)||levels.length!==24||!levels.every(n=>Number.isInteger(n)&&n>=0&&n<=255))return;mini.webContents.send('widget-spectrum',levels);});
- ipcMain.on('widget-action',(e,p)=>{if(quitting||win.isDestroyed()||mini.isDestroyed())return;if(e.sender!==mini.webContents||e.senderFrame!==mini.webContents.mainFrame||e.senderFrame.url!==widgetUI||!p)return;if(p.action==='expand'){modes.showMain();return;}if(p.action==='hide'){modes.hideAll();return;}if(p.action==='like'){if(playerState.canLike&&!playerState.likePending&&p.value===playerState.trackId)win.webContents.send('media',{action:'like',trackId:p.value});return;}if(['toggle','prev','next'].includes(p.action))win.webContents.send('media',{action:p.action});else if(['seek','volume'].includes(p.action)&&typeof p.value==='number'&&Number.isFinite(p.value)&&p.value>=0&&p.value<=1)win.webContents.send('media',{action:p.action,value:p.value});});
- mini.webContents.on('did-finish-load',()=>{sendMiniState(true);mini.webContents.send('theme',theme);});
+ ipcMain.on('widget-action',(e,p)=>{if(quitting||win.isDestroyed()||mini.isDestroyed())return;if(e.sender!==mini.webContents||e.senderFrame!==mini.webContents.mainFrame||e.senderFrame.url!==widgetUI||!p)return;if(p.action==='expand'||p.action==='queue'){modes.showMain();if(p.action==='queue')win.webContents.send('widget-open-queue');return;}if(p.action==='hide'){modes.hideAll();return;}if(p.action==='like'){if(playerState.canLike&&!playerState.likePending&&p.value===playerState.trackId)win.webContents.send('media',{action:'like',trackId:p.value});return;}if(['toggle','prev','next'].includes(p.action))win.webContents.send('media',{action:p.action});else if(['seek','volume'].includes(p.action)&&typeof p.value==='number'&&Number.isFinite(p.value)&&p.value>=0&&p.value<=1)win.webContents.send('media',{action:p.action,value:p.value});});
+ mini.webContents.on('did-finish-load',()=>{sendMiniState(true);mini.webContents.send('theme',theme);publishSpectrumVisibility();});
 
- const icon=nativeImage.createFromPath(path.join(__dirname,'icon.png'));tray=new Tray(icon);tray.setToolTip('Orbita Alpha');function refreshTray(){tray.setContextMenu(Menu.buildFromTemplate([{label:i18n.t('Открыть плеер'),click:()=>modes.showMain()},{label:i18n.t('Воспроизведение / пауза'),click:()=>win.webContents.send('media','toggle')},{type:'separator'},{label:i18n.t('Выйти'),click:()=>{if(updates?.install(false))return;quitting=true;app.quit();}}]));}refreshTray();tray.on('double-click',()=>modes.showMain());
+ const icon=nativeImage.createFromPath(surfaceIcon());tray=new Tray(icon);tray.setToolTip('Orbita 2.0 Beta');function refreshTray(){tray.setContextMenu(Menu.buildFromTemplate([{label:i18n.t('Открыть плеер'),click:()=>modes.showMain()},{label:i18n.t('Воспроизведение / пауза'),click:()=>win.webContents.send('media','toggle')},{type:'separator'},{label:i18n.t('Выйти'),click:()=>{if(updates?.install(false))return;quitting=true;app.quit();}}]));}refreshTray();tray.on('double-click',()=>modes.showMain());
  const themeFile=path.join(app.getPath('userData'),'orbita-theme.json');let theme='classic';try{theme=JSON.parse(fs.readFileSync(themeFile,'utf8')).theme;}catch{}if(!['classic','light','green','purple'].includes(theme))theme='classic';
  handle('theme-get',()=>theme);handle('theme-set',value=>{if(!['classic','light','green','purple'].includes(value))throw Error(i18n.t('Неизвестная тема'));theme=value;fs.writeFileSync(themeFile,JSON.stringify({theme}));for(const w of [win,mini,settingsWindow])if(w&&!w.isDestroyed())w.webContents.send('theme',theme);return theme;});
- handle('settings-open',()=>{if(settingsWindow&&!settingsWindow.isDestroyed()){settingsWindow.show();settingsWindow.focus();return;}settingsWindow=new BrowserWindow({width:Math.min(720,screen.getDisplayMatching(win.getBounds()).workArea.width),height:Math.min(850,screen.getDisplayMatching(win.getBounds()).workArea.height),minWidth:600,minHeight:650,title:i18n.t('Orbita Alpha — настройки'),icon:path.join(__dirname,'icon.png'),autoHideMenuBar:true,webPreferences:{...prefs,preload:path.join(__dirname,'settings-preload.cjs')}});harden(settingsWindow);settingsWindow.loadFile(path.join(__dirname,'settings.html'));settingsWindow.on('closed',()=>{settingsWindow=null;});});
+ handle('settings-open',()=>{if(settingsWindow&&!settingsWindow.isDestroyed()){settingsWindow.show();settingsWindow.focus();return;}settingsWindow=new BrowserWindow({width:Math.min(720,screen.getDisplayMatching(win.getBounds()).workArea.width),height:Math.min(850,screen.getDisplayMatching(win.getBounds()).workArea.height),minWidth:600,minHeight:650,title:titleFor('Orbita Alpha — настройки'),icon:surfaceIcon(),autoHideMenuBar:true,webPreferences:{...prefs,preload:path.join(__dirname,'settings-preload.cjs')}});harden(settingsWindow);settingsWindow.loadFile(path.join(__dirname,'settings.html'));settingsWindow.on('closed',()=>{settingsWindow=null;});});
  const updateFile=path.join(app.getPath('userData'),'orbita-updates.json');
  // Alpha has no update feed. This also prevents reading stable update metadata.
  const updateSupported=false;
@@ -97,7 +146,7 @@ app.whenReady().then(async()=>{
   changed:state=>{for(const w of [win,settingsWindow])if(w&&!w.isDestroyed())w.webContents.send('updates',state);},
   beforeInstall:()=>{playbackStore.finish(playerState);}
  });
- handle('language-set',value=>{languageStore.set(value);i18n.setLanguage(value);refreshTray();win.setTitle(i18n.t('Orbita Alpha — музыкальная станция'));mini.setTitle(i18n.t('Orbita Alpha — мини-плеер'));if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.setTitle(i18n.t('Orbita Alpha — настройки'));if(auth&&!auth.isDestroyed())auth.setTitle(i18n.t('Вход на zvuk.com — после входа вернитесь в плеер'));for(const w of [win,mini,settingsWindow])if(w&&!w.isDestroyed())w.webContents.send('language',value);return value;});
+ handle('language-set',value=>{languageStore.set(value);i18n.setLanguage(value);refreshTray();win.setTitle(titleFor('Orbita Alpha — музыкальная станция'));mini.setTitle(titleFor('Orbita Alpha — мини-плеер'));if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.setTitle(titleFor('Orbita Alpha — настройки'));if(auth&&!auth.isDestroyed())auth.setTitle(i18n.t('Вход на zvuk.com — после входа вернитесь в плеер'));for(const w of [win,mini,settingsWindow])if(w&&!w.isDestroyed())w.webContents.send('language',value);return value;});
  handle('updates-get',()=>updates.snapshot());handle('updates-check',()=>updates.check());handle('updates-download',()=>updates.download());handle('updates-auto',v=>updates.setAutomatic(v));handle('updates-install',()=>updates.install(true));updates.start();
  handle('diagnostics-export',async()=>{const parent=settingsWindow&&!settingsWindow.isDestroyed()?settingsWindow:win;const r=await dialog.showSaveDialog(parent,{title:i18n.t('Сохранить диагностику Orbita'),defaultPath:'Orbita-diagnostics.json',filters:[{name:'JSON',extensions:['json']}]});if(r.canceled||!r.filePath)return false;const report=diagnostics.report({app:app.getVersion(),electron:process.versions.electron,platform:process.platform,architecture:process.arch});fs.writeFileSync(r.filePath,JSON.stringify(report,null,2),'utf8');return true;});
  handle('playback-load',()=>playbackStore.load(localLibrary.list()));handle('playback-save',value=>playbackStore.save(value));handle('playback-position',value=>playbackStore.position(value));

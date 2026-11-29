@@ -1,12 +1,12 @@
 'use strict';
 const fs=require('node:fs');
 function validBounds(b){return b&&['x','y','width','height'].every(k=>Number.isFinite(b[k]))&&b.width>0&&b.height>0&&Math.abs(b.x)<1e6&&Math.abs(b.y)<1e6;}
-function fitBounds(bounds,areas){
+function fitBounds(bounds,areas,size={width:420,height:188}){
  if(!areas.length)throw Error('No display available');
  const b=validBounds(bounds)?bounds:{x:0,y:0,width:420,height:188};
  const overlap=a=>Math.max(0,Math.min(b.x+b.width,a.x+a.width)-Math.max(b.x,a.x))*Math.max(0,Math.min(b.y+b.height,a.y+a.height)-Math.max(b.y,a.y));
  const area=areas.reduce((best,a)=>overlap(a)>overlap(best)?a:best,areas[0]);
- const width=Math.min(420,area.width),height=Math.min(188,area.height);
+ const width=Math.min(size.width,area.width),height=Math.min(size.height,area.height);
  return {x:Math.round(Math.max(area.x,Math.min(b.x,area.x+area.width-width))),y:Math.round(Math.max(area.y,Math.min(b.y,area.y+area.height-height))),width,height};
 }
 class WidgetPreferences{

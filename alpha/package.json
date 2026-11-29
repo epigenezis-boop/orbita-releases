@@ -1,7 +1,7 @@
 {
   "name": "orbita-player-alpha",
-  "version": "2.0.0-alpha.6.1",
-  "description": "Orbita Alpha personal music station",
+  "version": "2.0.0-beta.1",
+  "description": "Orbita personal music station",
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
@@ -48,8 +48,8 @@
           ]
         }
       ],
-      "icon": "src/icon.ico",
-      "artifactName": "Orbita-Alpha-Setup-${version}-${arch}.${ext}"
+      "icon": "src/ryoku-icon.ico",
+      "artifactName": "Orbita-Beta-Setup-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": true,

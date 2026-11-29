@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="tile" x2=".9" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#29283c"/>
+      <stop offset=".58" stop-color="#171b2b"/>
+      <stop offset="1" stop-color="#232134"/>
+    </linearGradient>
+    <linearGradient id="ring" x1=".08" y1=".9" x2=".87" y2=".12">
+      <stop stop-color="#fe7656"/>
+      <stop offset=".46" stop-color="#ff9a67"/>
+      <stop offset="1" stop-color="#ffdc99"/>
+    </linearGradient>
+    <radialGradient id="planet" cx=".67" cy=".25" r=".82">
+      <stop stop-color="#3e3b58"/>
+      <stop offset=".54" stop-color="#24283c"/>
+      <stop offset="1" stop-color="#181d2c"/>
+    </radialGradient>
+  </defs>
+  <rect x="14" y="14" width="228" height="228" rx="49" fill="url(#tile)" stroke="#b579686e" stroke-width="3"/>
+  <path d="M47 170c-7-35 5-72 38-92 27-16 70-30 117-23" fill="none" stroke="#f7b081" stroke-width="3" stroke-linecap="round" opacity=".5"/>
+  <g transform="rotate(-31 128 128)">
+    <ellipse cx="128" cy="128" rx="100" ry="30" fill="none" stroke="#a8556a" stroke-width="9" opacity=".57"/>
+    <ellipse cx="128" cy="128" rx="98" ry="28" fill="none" stroke="url(#ring)" stroke-width="9"/>
+    <circle cx="128" cy="128" r="54" fill="url(#planet)"/>
+    <path d="M76 119a54 54 0 0 1 102-14" fill="none" stroke="url(#ring)" stroke-width="7.5" stroke-linecap="round"/>
+    <path d="M76 139a54 54 0 0 0 103 7" fill="none" stroke="#f38366" stroke-width="7" stroke-linecap="round"/>
+    <path d="M30 128a98 28 0 0 0 196 0" fill="none" stroke="url(#ring)" stroke-width="9" stroke-linecap="round"/>
+  </g>
+</svg>
