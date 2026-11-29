@@ -48,6 +48,7 @@
   --art: url('ryoku-art/landscape-dark.webp');
   --horizon: url('ryoku-art/widget-dark.webp');
   --sidebar-art: url('ryoku-art/sidebar-dark.webp');
+  --mix-art: url('ryoku-art/mix-dark.webp');
   --sidebar-tint: #17192c;
   --wash: #1b1d30;
   --glass: linear-gradient(145deg, #2c2b409e, #1c1e2aa6);
@@ -80,6 +81,7 @@
   --art: url('ryoku-art/landscape-light.webp');
   --horizon: url('ryoku-art/widget-light.webp');
   --sidebar-art: url('ryoku-art/sidebar-light.webp');
+  --mix-art: url('ryoku-art/mix-light.webp');
   --sidebar-tint: #f5e7df;
   --wash: #f2e1d9;
   --glass: linear-gradient(152deg, #fff8f2c9, #f1e0d9cf);
@@ -230,15 +232,50 @@
   flex-shrink: 0;
 }
 [data-shell="ryoku"] #orbitHeaderSlot .orbitHeadActions { flex-wrap: nowrap; }
-[data-shell="ryoku"] #orbitPanel { margin-top: 0; }
+[data-shell="ryoku"] #orbitPanel { margin-top: 14px; }
+[data-shell="ryoku"] body:has(#orbitHeaderSlot:not([hidden])) .atariRibbon { display: none; }
 [data-shell="ryoku"] .orbitHead { padding: 0; border: 0; }
-[data-shell="ryoku"] .orbitHeadCopy { width: 100%; }
-[data-shell="ryoku"] body .orbitHeadCopy #visualizer {
-  width: min(100%, 735px);
-  max-width: none;
-  height: 42px;
-  margin: 0 0 10px;
+[data-shell="ryoku"] #orbitOptions { position: relative; margin: 0; padding: 0; border: 0; }
+[data-shell="ryoku"] #orbitOptions > summary {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 40px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 14px;
+  background: var(--button);
+  color: var(--ink);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  list-style: none;
 }
+[data-shell="ryoku"] #orbitOptions > summary::-webkit-details-marker { display: none; }
+[data-shell="ryoku"] #orbitOptions[open] > summary,
+[data-shell="ryoku"] #orbitOptions > summary:hover { border-color: var(--orange); }
+[data-shell="ryoku"] #orbitOptionsContent {
+  position: absolute;
+  top: calc(100% + 8px);
+  inset-inline-end: 0;
+  z-index: 5;
+  padding: 5px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--drop);
+}
+[data-shell="ryoku"] #orbitOptionsContent .orbitAuto {
+  min-height: 35px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+}
+[data-shell="ryoku"] #orbitOptionsContent .orbitAuto:hover { background: var(--surface2); }
+[data-shell="ryoku"] #orbitOptionsContent .orbitAuto:has(input:disabled) { opacity: .6; }
+[data-shell="ryoku"] #orbitOptionsContent .ryokuOnly { display: inline; }
+[data-shell="ryoku"] #orbitOptionsContent #orbitAutoLabel { display: none; }
 
 [data-shell="ryoku"] body .atariRibbon {
   height: 1px !important;
@@ -291,7 +328,7 @@
 }
 [data-shell="ryoku"] h2 > .ryokuOnly { display: inline; font-family: var(--heading-font) !important; font-weight: inherit; }
 [data-shell="ryoku"] .settingsPage > .settingsCard:first-of-type { margin-top: 0; }
-[data-shell="ryoku"] body :is(#localPanel:not([hidden]), #folders:not([hidden]), .empty, .settingsCard, dialog, .orbitMix, .albumHero) {
+[data-shell="ryoku"] body :is(#localPanel:not([hidden]), #folders:not([hidden]), .empty, .settingsCard, dialog, .albumHero) {
   border: 1px solid var(--soft-edge);
   border-radius: var(--radius);
   background: var(--glass), var(--surface) !important;
@@ -309,12 +346,60 @@
 }
 [data-shell="ryoku"] .albumCard :is(img,.albumArtwork) { border-radius: 10px; }
 [data-shell="ryoku"] body .orbitMix {
+  display: grid;
+  grid-template-columns: minmax(365px, 1fr) minmax(0, 46%);
+  align-items: center;
+  column-gap: clamp(16px, 3vw, 48px);
+  row-gap: 5px;
+  margin-bottom: 0;
+  padding: 11px clamp(15px, 2vw, 27px) 12px;
+  border-radius: var(--radius);
+  box-shadow: var(--highlight), var(--drop);
   background:
-    linear-gradient(90deg, var(--surface) 18%, color-mix(in srgb, var(--surface) 84%, transparent) 55%, transparent),
-    var(--horizon) right 55% / auto 185% no-repeat, var(--surface) !important;
-  padding: 18px 23px;
+    linear-gradient(90deg, var(--surface) 22%, color-mix(in srgb, var(--surface), transparent 6%) 39%, color-mix(in srgb, var(--surface), transparent 68%) 75%),
+    linear-gradient(0deg, color-mix(in srgb, var(--surface) 70%, transparent), transparent 54%),
+    var(--mix-art) right center / 62% 124% no-repeat, var(--surface);
 }
-[data-shell="ryoku"] .orbitMix h3 { font-size: 21px; }
+[data-shell="ryoku"] .orbitMix h3 {
+  grid-column: 1;
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.22;
+}
+[data-shell="ryoku"] .orbitMixControls { grid-column: 1; gap: 9px; flex-wrap: nowrap; }
+[data-shell="ryoku"] #orbitMixStart { flex: none; padding: 8px 14px; white-space: nowrap; }
+[data-shell="ryoku"] #orbitMixLabel { font-size: 13px; }
+[data-shell="ryoku"] #orbitMixValue { min-width: 3ch; font-size: 13px; font-variant-numeric: tabular-nums; }
+[data-shell="ryoku"] #orbitMixNovelty {
+  appearance: none;
+  flex: 1 1 150px;
+  width: auto;
+  min-width: 45px;
+  max-width: 190px;
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #eb756a, #ffb085) left / var(--fill, 50%) 100% no-repeat, var(--track);
+}
+[data-shell="ryoku"] #orbitMixNovelty::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border: 1px solid #ffd9cb75;
+  border-radius: 50%;
+  background: #ef866e;
+}
+[data-shell="ryoku"] #orbitMixStatus {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+[data-shell="ryoku"] body .orbitMix #visualizer {
+  grid-area: 1 / 2 / span 2;
+  align-self: end;
+  width: 100%;
+  max-width: none;
+  height: 49px;
+  margin: 0;
+}
 [data-shell="ryoku"] .orbitGrid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 243px), 1fr)); gap: 15px; }
 [data-shell="ryoku"] .orbitCard {
   --cover-art: none;

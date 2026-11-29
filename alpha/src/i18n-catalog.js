@@ -1,5 +1,7 @@
 (function(root,data){if(typeof module==='object'&&module.exports)module.exports=data;else root.OrbitaCatalog=data;})(typeof globalThis==='object'?globalThis:this,{
   "Подборки из «Моей орбиты»": "Playlists from My Orbit",
+  "Настройки подборок": "Playlist settings",
+  "Автообновление подборок": "Automatically refresh playlists",
   "Оформление": "Appearance",
   "Подключение аккаунта": "Connect account",
   "Автообновления отключены.": "Automatic updates are disabled.",

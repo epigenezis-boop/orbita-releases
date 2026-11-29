@@ -75,10 +75,13 @@ function drawRyoku(width, height) {
  ctx.shadowBlur = 7;
  const step = width / mainLevels.length;
  const lineWidth = Math.max(1, Math.min(2 * devicePixelRatio, step * .28));
+ const inMix = canvas.parentElement.classList.contains('orbitMix');
  mainLevels.forEach((value, index) => {
   if (value < .012) return;
-  const envelope = Math.sin(Math.PI * (index + .5) / mainLevels.length) ** .7;
-  const bar = Math.max(1, baseline * value * envelope);
+  const position = (index + .5) / mainLevels.length;
+  const envelope = Math.sin(Math.PI * position) ** .7;
+  const crest = inMix ? .32 + .68 * Math.sin(2 * Math.PI * position - .42) ** 2 : 1;
+  const bar = Math.max(1, baseline * value * envelope * crest);
   const x = (index + .5) * step;
   ctx.beginPath();
   ctx.roundRect(x - lineWidth / 2, baseline - bar, lineWidth, bar, lineWidth / 2);

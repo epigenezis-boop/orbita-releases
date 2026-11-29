@@ -6,8 +6,12 @@
       <h2 id="orbitHeading">Моя орбита</h2>
     </div>
     <div class="orbitHeadActions">
-      <label class="orbitAuto"><input id="orbitAuto" type="checkbox" disabled><span id="orbitAutoLabel">Автообновление</span></label>
+      <label class="orbitAuto"><input id="orbitAuto" type="checkbox" disabled><span id="orbitAutoLabel">Автообновление</span><span class="ryokuOnly">Автообновление подборок</span></label>
       <button id="orbitCreate" type="button" class="primary">＋ Создать плейлист</button>
+      <details id="orbitOptions" hidden>
+        <summary title="Настройки подборок" aria-label="Настройки подборок">⋯</summary>
+        <div id="orbitOptionsContent"></div>
+      </details>
     </div>
   </div>
   <p id="orbitStatus" role="status" aria-live="polite"></p>

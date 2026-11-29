@@ -17,7 +17,7 @@ const OrbitMix = (() => {
     start.setAttribute('aria-pressed', String(Boolean(current)));
     $('orbitMixTitle').textContent = pair('Бесконечный микс', 'Endless mix');
     $('orbitMixLabel').textContent = pair('Новизна', 'Novelty');
-    status.textContent = message();
+    status.textContent = message(document.documentElement.dataset.shell !== 'ryoku');
   }
 
   function stop() {
@@ -49,7 +49,7 @@ const OrbitMix = (() => {
         if (!tracks.length) {
           run.exhausted = true;
           if (!refill) current = null;
-          message = () => pair('Больше подходящих треков нет.', 'No more suitable tracks.') + (run.total ? ' ' + ratio(run) : '');
+          message = showRatio => pair('Больше подходящих треков нет.', 'No more suitable tracks.') + (showRatio && run.total ? ' ' + ratio(run) : '');
           return;
         }
         const familiar = new Set(batch.familiarIds || []);
@@ -67,7 +67,7 @@ const OrbitMix = (() => {
         }
         run.total += tracks.length;
         run.unfamiliar += tracks.filter(track => !familiar.has(track.id)).length;
-        message = () => ratio(run);
+        message = showRatio => showRatio ? ratio(run) : '';
         updateQueue();
         if (!refill) void playAt(0);
       } catch {
@@ -102,8 +102,10 @@ window.OrbitMix = OrbitMix;
     paint();
   };
   window.addEventListener('orbita-language', paint);
+  window.addEventListener('orbita-appearance', paint);
   window.desktop.onAccountChanged?.(stop);
   paint();
+  window.dispatchEvent(new Event('orbita-ranges'));
 
   return {
     stop,

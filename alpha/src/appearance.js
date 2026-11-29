@@ -28,27 +28,42 @@
     const headerSlot = document.getElementById('orbitHeaderSlot');
     const canvas = document.getElementById('visualizer');
     const orbitHead = orbit.querySelector('.orbitHead');
-    const orbitCopy = orbit.querySelector('.orbitHeadCopy');
+    const mixPanel = orbit.querySelector('.orbitMix');
     const orbitActions = orbit.querySelector('.orbitHeadActions');
+    const autoUpdate = orbitActions.querySelector('.orbitAuto');
+    const options = document.getElementById('orbitOptions');
+    const optionsContent = document.getElementById('orbitOptionsContent');
 
     function placeOrbitControls() {
       const inOrbit = root.dataset.shell === 'ryoku' && !orbit.hidden;
       headerSlot.hidden = !inOrbit;
-      if (inOrbit && canvas.parentElement !== orbitCopy) {
-        orbitCopy.append(canvas);
+      options.hidden = !inOrbit;
+      if (inOrbit && canvas.parentElement !== mixPanel) {
+        mixPanel.append(canvas);
         headerSlot.append(orbitActions);
+        optionsContent.append(autoUpdate);
       } else if (!inOrbit && canvas.parentElement !== header) {
+        options.open = false;
         header.prepend(canvas);
         orbitHead.append(orbitActions);
+        orbitActions.prepend(autoUpdate);
       }
     }
 
+    document.addEventListener('pointerdown', event => {
+      if (options.open && !options.contains(event.target)) options.open = false;
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !options.open) return;
+      options.open = false;
+      options.querySelector('summary').focus();
+    });
     new MutationObserver(placeOrbitControls).observe(orbit, { attributes: true, attributeFilter: ['hidden'] });
     window.addEventListener('orbita-appearance', placeOrbitControls);
     placeOrbitControls();
   }
 
-  const ranges = Array.from(document.querySelectorAll('.player input[type="range"], .miniPlayer input[type="range"]'));
+  const ranges = Array.from(document.querySelectorAll('.player input[type="range"], .miniPlayer input[type="range"], #orbitMixNovelty'));
   function paintRanges() {
     if (root.dataset.shell !== 'ryoku') return;
     for (const range of ranges) {
