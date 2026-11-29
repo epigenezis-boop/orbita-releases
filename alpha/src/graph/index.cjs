@@ -342,6 +342,16 @@ function openMusicGraph({ profileDir, legacyFeedbackFile, diagnostics, file }) {
         };
       }
     },
+    async backupTo(file) {
+      if (!available || !database?.raw) {
+        const error = new Error('graph-unavailable');
+        error.code = 'graph-unavailable';
+        throw error;
+      }
+      const { backup } = require('node:sqlite');
+      await backup(database.raw, file);
+      return file;
+    },
     clearCache() {
       if (!available) return { cleared: 0, error: 'graph-unavailable' };
       const cleared = cache.clear();

@@ -52,6 +52,259 @@
   });
   window.addEventListener('orbita-language', render);
 
+  const profileBackup = $('profileBackupSettings');
+  const backupTitle = $('profileBackupTitle');
+  const backupHint = $('profileBackupHint');
+  const backupAuto = $('profileBackupAuto');
+  const backupAutoText = $('profileBackupAutoText');
+  const backupFolderLabel = $('profileBackupFolderLabel');
+  const backupFolder = $('profileBackupFolder');
+  const backupChoose = $('profileBackupChoose');
+  const backupExport = $('profileBackupExport');
+  const backupImport = $('profileBackupImport');
+  const backupRunNow = $('profileBackupRunNow');
+  const backupNote = $('profileBackupNote');
+  const backupLast = $('profileBackupLast');
+  const backupStatus = $('profileBackupStatus');
+  let backupState = { auto: false, folder: '', lastSuccessAt: null, lastSizeBytes: 0, lastError: '' };
+  let backupBusy = '';
+  let backupNotice = '';
+  let backupErrorCode = '';
+  let backupRestarting = false;
+  const backupBusyCopy = {
+    load: ['Проверяю настройки копий…', 'Checking backup settings…'],
+    choose: ['Выбираю папку…', 'Choosing a folder…'],
+    save: ['Сохраняю настройку…', 'Saving setting…'],
+    run: ['Создаю копию…', 'Creating backup…'],
+    export: ['Создаю архив…', 'Creating archive…'],
+    import: ['Проверяю архив…', 'Checking archive…'],
+    restart: ['Профиль восстановлен. Перезапускаю…', 'Profile restored. Restarting…']
+  };
+  const backupNoticeCopy = {
+    created: ['Копия создана.', 'Backup created.'],
+    'archive-saved': ['Архив сохранён.', 'Archive saved.']
+  };
+
+  function backupStatusShape(value) {
+    const source = value && typeof value === 'object' ? value : {};
+    const bytes = Number(source.lastSizeBytes);
+    return {
+      auto: source.auto === true,
+      folder: typeof source.folder === 'string' ? source.folder : '',
+      lastSuccessAt: typeof source.lastSuccessAt === 'string' && source.lastSuccessAt ? source.lastSuccessAt : null,
+      lastSizeBytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0,
+      lastError: typeof source.lastError === 'string' && source.lastError
+        ? source.lastError
+        : typeof source.error === 'string' ? source.error : ''
+    };
+  }
+
+  function applyBackupStatus(value) {
+    backupState = backupStatusShape(value);
+  }
+
+  function backupLastCopy() {
+    const when = graphDate(backupState.lastSuccessAt);
+    if (!when) return pair('Последняя копия: ещё не создавалась', 'Last copy: none yet');
+    const size = backupState.lastSizeBytes > 0 ? graphBytes(backupState.lastSizeBytes) : '';
+    return pair('Последняя копия: ', 'Last copy: ') + when + (size ? ' · ' + size : '');
+  }
+
+  function backupErrorText(code) {
+    const map = {
+      'backup-disabled': ['Включите автоматическое копирование и выберите папку.', 'Enable automatic backup and choose a folder.'],
+      'backup-folder-required': ['Сначала выберите папку для копий.', 'Choose a backup folder first.'],
+      'backup-folder-invalid': ['Папка для копий недоступна.', 'The backup folder is invalid.'],
+      'backup-busy': ['Другая операция с профилем уже выполняется.', 'Another profile operation is running.'],
+      'backup-archive-missing': ['Архив не найден.', 'The archive was not found.'],
+      'backup-archive-invalid': ['Архив повреждён или имеет неверный формат.', 'The archive is damaged or invalid.'],
+      'backup-manifest-invalid': ['Файл описания архива повреждён.', 'The archive manifest is damaged.'],
+      'backup-format-unsupported': ['Формат архива не поддерживается.', 'Unsupported backup format.'],
+      'backup-schema-incompatible': ['База из архива несовместима с этой версией Orbita.', 'The archive database is incompatible with this Orbita version.'],
+      'backup-checksum-mismatch': ['Контрольная сумма архива не совпала.', 'The archive checksum does not match.'],
+      'backup-database-corrupt': ['База внутри архива повреждена.', 'The database inside the archive is damaged.'],
+      'backup-database-invalid': ['Не удалось проверить базу из архива.', 'Could not verify the archive database.'],
+      'backup-restore-failed': ['Не удалось восстановить профиль.', 'Could not restore the profile.'],
+      'profile-backup-unavailable': ['Резервное копирование недоступно.', 'Backup is unavailable.'],
+      'zip-tool-unavailable': ['Средство ZIP недоступно в Windows.', 'The Windows ZIP tool is unavailable.'],
+      'zip-operation-failed': ['Не удалось создать или прочитать ZIP.', 'Could not create or read the ZIP.'],
+      internal: ['Не удалось выполнить операцию.', 'The operation failed.']
+    };
+    const copy = map[code];
+    return copy ? pair(copy[0], copy[1]) : pair('Не удалось выполнить операцию.', 'The operation failed.');
+  }
+
+  function renderBackup() {
+    if (!profileBackup) return;
+    const busy = Boolean(backupBusy);
+    backupTitle.textContent = pair('Музыкальный профиль', 'Music profile');
+    backupHint.textContent = pair(
+      'История прослушиваний, оценки и подборки хранятся в одном архиве на этом компьютере.',
+      'Listening history, ratings and playlists are stored in one archive on this computer.'
+    );
+    backupAutoText.textContent = pair('Автоматическое резервное копирование раз в неделю', 'Back up automatically once a week');
+    backupFolderLabel.textContent = pair('Папка для копий', 'Backup folder');
+    backupFolder.placeholder = pair('Папка не выбрана', 'No folder selected');
+    backupFolder.setAttribute('aria-label', pair('Папка для резервных копий', 'Backup folder'));
+    backupChoose.textContent = pair('Выбрать папку', 'Choose folder');
+    backupExport.textContent = pair('Экспорт профиля', 'Export profile');
+    backupImport.textContent = pair('Импорт профиля', 'Import profile');
+    backupRunNow.textContent = pair('Создать копию сейчас', 'Back up now');
+    backupNote.textContent = pair('Импорт заменяет текущий профиль без объединения.', 'Import replaces the current profile; nothing is merged.');
+    backupAuto.checked = backupState.auto;
+    if (backupFolder.value !== backupState.folder) backupFolder.value = backupState.folder;
+    backupAuto.disabled = busy;
+    backupChoose.disabled = busy;
+    backupExport.disabled = busy;
+    backupImport.disabled = busy;
+    backupRunNow.disabled = busy;
+    backupLast.textContent = backupLastCopy();
+    const busyCopy = backupBusyCopy[backupBusy];
+    if (busyCopy) backupStatus.textContent = pair(busyCopy[0], busyCopy[1]);
+    else if (backupErrorCode) backupStatus.textContent = backupErrorText(backupErrorCode);
+    else {
+      const noticeCopy = backupNoticeCopy[backupNotice];
+      backupStatus.textContent = noticeCopy ? pair(noticeCopy[0], noticeCopy[1]) : '';
+    }
+  }
+
+  function backupStart(kind) {
+    if (backupBusy || backupRestarting) return false;
+    backupBusy = kind;
+    backupNotice = '';
+    backupErrorCode = '';
+    renderBackup();
+    return true;
+  }
+
+  function backupFinish() {
+    if (!backupRestarting) backupBusy = '';
+    renderBackup();
+  }
+
+  async function loadBackup() {
+    if (backupBusy || backupRestarting) return;
+    backupBusy = 'load';
+    renderBackup();
+    try {
+      applyBackupStatus(await call('profile-backup-get'));
+    } catch {
+      // Keep the neutral defaults and let the buttons report a real failure.
+    } finally {
+      backupBusy = '';
+      renderBackup();
+    }
+  }
+
+  async function chooseBackupFolder() {
+    if (!backupStart('choose')) return null;
+    try {
+      const result = await call('profile-backup-choose-folder');
+      const folder = result && typeof result.folder === 'string' ? result.folder.trim() : '';
+      return folder || null;
+    } catch (cause) {
+      backupErrorCode = graphCode(cause);
+      return null;
+    } finally {
+      backupFinish();
+    }
+  }
+
+  async function saveBackupSettings(auto, folder) {
+    if (!backupStart('save')) return;
+    const previous = backupState;
+    backupState = { ...backupState, auto: auto === true, folder: typeof folder === 'string' ? folder : '' };
+    renderBackup();
+    try {
+      applyBackupStatus(await call('profile-backup-set', { auto: auto === true, folder: typeof folder === 'string' ? folder : '' }));
+    } catch (cause) {
+      backupState = previous;
+      backupErrorCode = graphCode(cause);
+    } finally {
+      backupFinish();
+    }
+  }
+
+  async function runBackupNow() {
+    if (!backupStart('run')) return;
+    try {
+      const result = await call('profile-backup-run-now');
+      applyBackupStatus(result);
+      if (result && result.created === false) backupErrorCode = graphCode(result.error || 'backup-restore-failed');
+      else if (result && result.skipped === true) {
+        backupErrorCode = result.reason === 'disabled'
+          ? 'backup-disabled'
+          : result.reason === 'busy' ? 'backup-busy' : 'backup-folder-required';
+      }
+      else backupNotice = 'created';
+    } catch (cause) {
+      backupErrorCode = graphCode(cause);
+    } finally {
+      backupFinish();
+    }
+  }
+
+  async function exportBackupProfile() {
+    if (!backupStart('export')) return;
+    try {
+      const result = await call('profile-backup-export');
+      if (result && result.saved === true) {
+        backupNotice = 'archive-saved';
+        try {
+          applyBackupStatus(await call('profile-backup-get'));
+        } catch {
+          // Keep the rendered status; the archive itself was saved.
+        }
+      }
+    } catch (cause) {
+      backupErrorCode = graphCode(cause);
+    } finally {
+      backupFinish();
+    }
+  }
+
+  async function importBackupProfile() {
+    if (!backupStart('import')) return;
+    try {
+      const result = await call('profile-backup-import');
+      if (result && result.restored === false) {
+        backupErrorCode = graphCode(result.error || 'internal');
+      } else if (result && result.restored === true) {
+        backupRestarting = true;
+        backupBusy = 'restart';
+      }
+    } catch (cause) {
+      backupErrorCode = graphCode(cause);
+    } finally {
+      backupFinish();
+    }
+  }
+
+  backupAuto.onchange = async () => {
+    const wantAuto = backupAuto.checked;
+    let folder = backupState.folder;
+    if (wantAuto && !folder) {
+      backupState = { ...backupState, auto: true };
+      folder = await chooseBackupFolder();
+      if (!folder) {
+        backupState = { ...backupState, auto: false };
+        backupAuto.checked = false;
+        renderBackup();
+        return;
+      }
+      backupState = { ...backupState, folder };
+    }
+    await saveBackupSettings(wantAuto, folder);
+  };
+  backupChoose.onclick = async () => {
+    const folder = await chooseBackupFolder();
+    if (!folder) return;
+    await saveBackupSettings(backupState.auto, folder);
+  };
+  backupExport.onclick = () => { void exportBackupProfile(); };
+  backupImport.onclick = () => { void importBackupProfile(); };
+  backupRunNow.onclick = () => { void runBackupNow(); };
+
   const graphTitle = $('musicGraphTitle');
   const graphSummary = $('musicGraphSummary');
   const graphStatus = $('musicGraphStatus');
@@ -86,6 +339,10 @@
   let graphLoadCode = '';
   let graphActionCode = '';
   let graphCleared = null;
+  const graphDetails = $('musicGraphDetails');
+  const graphSummaryToggle = $('musicGraphSummaryToggle');
+  let graphSectionOpened = false;
+  let graphLoaded = false;
 
   function graphLocale() {
     return OrbitaI18n.getLanguage() === 'en' ? 'en-GB' : 'ru-RU';
@@ -127,11 +384,20 @@
     return /^[a-z][a-z0-9._-]{0,39}$/i.test(first) ? first : 'internal';
   }
 
+  function renderGraphToggleLabel() {
+    if (!graphSummaryToggle) return;
+    graphSummaryToggle.setAttribute(
+      'aria-label',
+      pair('Музыкальная база — подробная статистика', 'Music graph — detailed statistics')
+    );
+  }
+
   function renderGraph() {
     const available = graphStats?.available === true && !graphLoadCode;
     const counts = (available && graphStats.counts) || {};
     const cache = (available && graphStats.cache) || {};
     graphTitle.textContent = pair('Музыкальная база', 'Music graph');
+    renderGraphToggleLabel();
     for (const label of graphLabelNodes) {
       const copy = graphLabelCopy[label.dataset.graphLabel];
       if (copy) label.textContent = pair(copy[0], copy[1]);
@@ -177,6 +443,7 @@
 
   async function loadGraph() {
     if (graphBusy) return;
+    graphLoaded = true;
     graphBusy = true;
     graphLoadCode = '';
     graphActionCode = '';
@@ -272,6 +539,7 @@
   let tasteProfile = null;
   let tasteBusy = false;
   let tasteLoadCode = '';
+  let tasteLoaded = false;
 
   function tasteBlock(titleId, listId) {
     const title = $(titleId);
@@ -429,6 +697,7 @@
 
   async function loadTaste() {
     if (tasteBusy) return;
+    tasteLoaded = true;
     tasteBusy = true;
     tasteLoadCode = '';
     renderTaste();
@@ -500,6 +769,7 @@
   let plDiag = null;
   let plDiagBusy = false;
   let plDiagCode = '';
+  let plDiagLoaded = false;
   let plDiagMinBusy = false;
   let plDiagMinTouched = false;
   let plDiagMinNotice = null;
@@ -723,6 +993,7 @@
 
   async function loadPlaylistsDiagnostics() {
     if (plDiagBusy) return;
+    plDiagLoaded = true;
     plDiagBusy = true;
     plDiagCode = '';
     renderPlaylistsDiagnostics();
@@ -792,6 +1063,7 @@
   let alDiag = null;
   let alDiagBusy = false;
   let alDiagCode = '';
+  let alDiagLoaded = false;
 
   function alDiagStat(label, value) {
     const row = document.createElement('div');
@@ -996,6 +1268,7 @@
 
   async function loadAlbumsDiagnostics() {
     if (alDiagBusy) return;
+    alDiagLoaded = true;
     alDiagBusy = true;
     alDiagCode = '';
     renderAlbumsDiagnostics();
@@ -1035,15 +1308,27 @@
     event.preventDefault?.();
     void savePlaylistMin();
   });
+  function openGraphSection() {
+    if (graphSectionOpened) return;
+    graphSectionOpened = true;
+    void Promise.all([loadGraph(), loadTaste(), loadPlaylistsDiagnostics(), loadAlbumsDiagnostics()]);
+  }
+
+  if (graphDetails) {
+    graphDetails.addEventListener('toggle', () => {
+      if (graphDetails.open) openGraphSection();
+    });
+  }
+
   window.addEventListener('orbita-language', () => {
-    renderGraph();
-    renderTaste();
-    renderPlaylistsDiagnostics();
-    renderAlbumsDiagnostics();
+    renderBackup();
+    renderGraphToggleLabel();
+    if (graphLoaded) renderGraph();
+    if (tasteLoaded) renderTaste();
+    if (plDiagLoaded) renderPlaylistsDiagnostics();
+    if (alDiagLoaded) renderAlbumsDiagnostics();
   });
-  void loadGraph();
-  void loadTaste();
-  void loadPlaylistsDiagnostics();
-  void loadAlbumsDiagnostics();
+  renderGraphToggleLabel();
+  void loadBackup();
   void attempt('info');
 })();

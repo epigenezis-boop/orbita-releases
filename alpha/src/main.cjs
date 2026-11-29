@@ -15,6 +15,7 @@ const {createPlaylistService}=require('./playlists/index.cjs');
 const {createAlbumProvider}=require('./albums/provider.cjs');
 const {createAlbumEngine}=require('./albums/engine.cjs');
 const {createAlbumService}=require('./albums/service.cjs');
+const {createProfileBackup}=require('./profile-backup.cjs');
 // Alpha owns its profile and instance lock independently of the installed stable edition.
 const profileData=path.join(app.getPath('appData'),'orbita-player-alpha');fs.mkdirSync(profileData,{recursive:true});app.setPath('userData',profileData);app.setPath('sessionData',profileData);app.setName('Orbita Alpha');
 if(process.platform==='win32')app.setAppUserModelId('Orbita.Player.Alpha');
@@ -24,7 +25,7 @@ const {LocalLibrary}=require('./local-library.cjs');const {MediaBroker}=require(
 protocol.registerSchemesAsPrivileged([{scheme:'volna-media',privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true,stream:true}}]);
 const diagnostics=new (require('./diagnostics.cjs').Diagnostics)();let localLibrary,media,loudnessStore,playbackStore,streamGeneration=0,streamRequests;
 const authChildren=new Set();
-let updates;let discovery;let settingsWindow;let win,auth,web,api,tray,mini,modes,playerState={paused:true,volume:.7,time:0,duration:0},quitting=false;let lastMiniCover;let musicGraph,playbackTracker,taste,playlistDiscovery,playlistService,playlistScheduler,albumService,albumScheduler;
+let updates;let discovery;let settingsWindow;let win,auth,web,api,tray,mini,modes,playerState={paused:true,volume:.7,time:0,duration:0},quitting=false;let lastMiniCover;let musicGraph,playbackTracker,taste,playlistDiscovery,playlistService,playlistScheduler,albumService,albumScheduler,profileBackup;
 function sendMiniState(force=false){if(!mini||mini.isDestroyed())return;const packet={...playerState};if(!force&&packet.cover===lastMiniCover)delete packet.cover;else lastMiniCover=packet.cover;mini.webContents.send('widget-state',packet);}
 const widgetUI=pathToFileURL(path.join(__dirname,'widget.html')).href;const ui=pathToFileURL(path.join(__dirname,'index.html')).href;
 const vault=()=>path.join(app.getPath('userData'),'account.bin');
@@ -115,7 +116,7 @@ app.whenReady().then(async()=>{
  handle('local-list',()=>localLibrary.list());handle('local-stream',id=>{streamRequests.cancelPending();streamGeneration++;media.stopRemote();return media.local(id);});handle('local-remove',async id=>{if(typeof id!=='string')throw Error(i18n.t('Некорректный трек'));const items=await localLibrary.remove(id);try{musicGraph?.syncLocalLibrary(items);}catch{}return items;});
  handle('local-add',async(kind)=>{if(!['files','folder'].includes(kind))throw Error(i18n.t('Некорректный выбор'));if(localLibrary.busy)throw Error(i18n.t('Дождитесь завершения добавления.'));const result=await dialog.showOpenDialog(win,{title:kind==='folder'?i18n.t('Выберите папку с музыкой'):i18n.t('Выберите аудиофайлы'),properties:kind==='folder'?['openDirectory']:['openFile','multiSelections'],filters:kind==='files'?[{name:i18n.t('Музыка'),extensions:['mp3','flac','wav','ogg','opus','m4a','aac','webm']}]:[]});if(result.canceled)return null;const added=await localLibrary.add(result.filePaths);try{musicGraph?.syncLocalLibrary(added.items);}catch{}return added;});
 });
-app.on('before-quit',()=>{updates?.stop();discovery?.cancel();playlistService?.stop();albumService?.stop();playbackTracker?.stop();try{playbackStore?.finish(playerState);}catch{}try{musicGraph?.close();}catch{}quitting=true;});app.on('window-all-closed',()=>app.quit());
+app.on('before-quit',()=>{updates?.stop();discovery?.cancel();profileBackup?.stop();playlistService?.stop();albumService?.stop();playbackTracker?.stop();try{playbackStore?.finish(playerState);}catch{}try{musicGraph?.close();}catch{}quitting=true;});app.on('window-all-closed',()=>app.quit());
 
 }
 
@@ -309,6 +310,31 @@ function registerDiscovery() {
   diagnostics.add('albums', { stage: 'initialization-failed', code: String(error?.code || 'internal') });
   albumService = null;
  }
+ try {
+  if (musicGraph?.available && typeof musicGraph.backupTo === 'function') {
+   profileBackup = createProfileBackup({
+    app,
+    profileDir: profileData,
+    graph: musicGraph,
+    appVersion: app.getVersion(),
+    diagnostics,
+    log: (stage, detail) => diagnostics.add('profile-backup', { stage, ...detail }),
+    onBeforeRestore: async () => {
+     try { updates?.stop(); } catch {}
+     try { discovery?.cancel(); } catch {}
+     try { playlistDiscovery?.cancel(); } catch {}
+     try { playlistService?.stop(); } catch {}
+     try { albumService?.stop(); } catch {}
+     try { playbackTracker?.stop(); } catch {}
+     try { playbackStore?.finish(playerState); } catch {}
+    },
+   });
+   profileBackup.start();
+  }
+ } catch (error) {
+  diagnostics.add('profile-backup', { stage: 'initialization-failed', code: String(error?.code || 'internal') });
+  profileBackup = null;
+ }
  handle('discovery-identify', names => discovery.identify(names), 'main');
  handle('discovery-recommend', (ids, mode, count, useTaste) => discovery.recommend(ids, mode, count, { taste: useTaste === true }), 'main');
  handle('discovery-cancel', () => { discovery.cancel(); return true; }, 'main');
@@ -415,6 +441,87 @@ function registerDiscovery() {
  handle('album-auto-set', enabled => albumCall('setAuto', enabled), 'main');
  handle('albums-diagnostics', () => albumService ? albumService.diagnostics()
   : { available: false, settings: { auto: false }, stats: {}, shelves: [], error: 'albums-unavailable' }, 'settings');
+ const backupCall = (name, ...args) => {
+  if (!profileBackup) throw new Error('profile-backup-unavailable');
+  return profileBackup[name](...args);
+ };
+ const backupParent = () => settingsWindow && !settingsWindow.isDestroyed() ? settingsWindow : win;
+ handle('profile-backup-get', () => profileBackup ? profileBackup.snapshot() : {
+  auto: false, folder: '', lastSuccessAt: null, lastSizeBytes: 0, error: 'profile-backup-unavailable',
+ }, 'settings');
+ handle('profile-backup-set', value => backupCall('configure', value && typeof value === 'object' ? value : {}), 'settings');
+ handle('profile-backup-run-now', () => backupCall('runNow', 'manual', { force: true }), 'settings');
+ handle('profile-backup-choose-folder', async () => {
+  const current = profileBackup ? profileBackup.snapshot().folder : '';
+  const result = await dialog.showOpenDialog(backupParent(), {
+   title: i18n.t('Выберите папку для резервных копий'),
+   ...(current ? { defaultPath: current } : {}),
+   properties: ['openDirectory', 'createDirectory'],
+  });
+  if (result.canceled || !result.filePaths?.[0]) return null;
+  return { folder: result.filePaths[0] };
+ }, 'settings');
+ handle('profile-backup-export', async () => {
+  if (!profileBackup) throw new Error('profile-backup-unavailable');
+  const result = await dialog.showSaveDialog(backupParent(), {
+   title: i18n.t('Экспорт музыкального профиля'),
+   defaultPath: 'Orbita-Profile.zip',
+   filters: [{ name: 'ZIP', extensions: ['zip'] }],
+  });
+  if (result.canceled || !result.filePath) return null;
+  const saved = await profileBackup.exportProfile(result.filePath);
+  return { saved: true, sizeBytes: saved.sizeBytes, createdAt: saved.createdAt };
+ }, 'settings');
+ handle('profile-backup-import', async () => {
+  if (!profileBackup) throw new Error('profile-backup-unavailable');
+  const pick = await dialog.showOpenDialog(backupParent(), {
+   title: i18n.t('Импорт музыкального профиля'),
+   defaultPath: 'Orbita-Profile.zip',
+   filters: [{ name: 'ZIP', extensions: ['zip'] }],
+   properties: ['openFile'],
+  });
+  if (pick.canceled || !pick.filePaths?.[0]) return null;
+  const file = pick.filePaths[0];
+  let inspection = null;
+  try {
+   try {
+    inspection = await profileBackup.inspectArchive(file);
+   } catch (error) {
+    return { restored: false, error: String(error?.code || 'backup-invalid') };
+   }
+   const manifest = inspection.manifest;
+   const date = new Date(manifest.createdAt).toLocaleString(i18n.getLanguage() === 'en' ? 'en-GB' : 'ru-RU');
+   const confirm = await dialog.showMessageBox(backupParent(), {
+    type: 'warning',
+    buttons: [i18n.t('Отмена'), i18n.t('Импортировать')],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+    title: i18n.t('Импорт музыкального профиля'),
+    message: i18n.t('Заменить текущий музыкальный профиль?'),
+    detail: i18n.t('Дата копии: ') + date + '\n' +
+      i18n.t('Версия приложения: ') + manifest.appVersion + '\n\n' +
+      i18n.t('Плейлисты, история прослушивания, оценки и избранное будут заменены без объединения. Авторизация, локальная библиотека и настройки этого компьютера останутся.'),
+   });
+   await profileBackup.discardInspection(inspection);
+   inspection = null;
+   if (confirm.response !== 1) return null;
+   try {
+    await profileBackup.restoreProfile(file);
+    app.relaunch();
+    app.exit(0);
+    return { restored: true };
+   } catch (error) {
+    if (error?.profileClosed) {
+     app.relaunch();
+     app.exit(0);
+    }
+    return { restored: false, error: String(error?.code || 'backup-restore-failed') };
+   }
+  } finally {
+   if (inspection) await profileBackup.discardInspection(inspection);
+  }
+ }, 'settings');
  handle('music-graph-stats', () => musicGraph ? musicGraph.stats() : {
   available: false, schemaVersion: 0, file: 'music-graph.sqlite', dbSizeBytes: 0,
   counts: { artists: 0, recordings: 0, releaseGroups: 0, releases: 0, releaseTracks: 0, tags: 0, relations: 0, mappings: 0, ratings: 0, events: 0, localTracks: 0 },

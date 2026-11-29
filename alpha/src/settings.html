@@ -8,8 +8,27 @@
     <button id="discoveryTokenRemove" type="button" disabled>Удалить токен</button>
   </div>
   <p id="discoveryTokenStatus" role="status" aria-live="polite"></p>
+</section><section class="settingsCard" id="profileBackupSettings" data-no-i18n>
+  <h2 id="profileBackupTitle">Музыкальный профиль</h2>
+  <p class="hint" id="profileBackupHint">История прослушиваний, оценки и подборки хранятся в одном архиве на этом компьютере.</p>
+  <label class="profileBackupAuto"><input id="profileBackupAuto" type="checkbox"> <span id="profileBackupAutoText">Автоматическое резервное копирование раз в неделю</span></label>
+  <div class="profileBackupFolderRow">
+    <label class="profileBackupFolderLabel" for="profileBackupFolder" id="profileBackupFolderLabel">Папка для копий</label>
+    <input id="profileBackupFolder" class="profileBackupFolder" type="text" readonly spellcheck="false" placeholder="Папка не выбрана" aria-label="Папка для резервных копий">
+    <button id="profileBackupChoose" type="button">Выбрать папку</button>
+  </div>
+  <div class="loginActions profileBackupActions">
+    <button id="profileBackupExport" type="button">Экспорт профиля</button>
+    <button id="profileBackupImport" type="button">Импорт профиля</button>
+    <button id="profileBackupRunNow" type="button">Создать копию сейчас</button>
+  </div>
+  <p class="hint profileBackupNote" id="profileBackupNote">Импорт заменяет текущий профиль без объединения.</p>
+  <p class="profileBackupLast" id="profileBackupLast">Последняя копия: ещё не создавалась</p>
+  <p class="profileBackupStatus" id="profileBackupStatus" role="status" aria-live="polite"></p>
 </section><section class="settingsCard" id="musicGraphSettings">
-  <h2 id="musicGraphTitle">Музыкальная база</h2>
+  <details id="musicGraphDetails" class="musicGraphDetails">
+    <summary id="musicGraphSummaryToggle" aria-label="Музыкальная база — подробная статистика"><span id="musicGraphTitle">Музыкальная база</span></summary>
+    <div class="musicGraphBody">
   <dl class="musicGraphStats">
     <div><dt data-graph-label="artists">Исполнители</dt><dd id="musicGraphArtists">—</dd></div>
     <div><dt data-graph-label="recordings">Записи</dt><dd id="musicGraphRecordings">—</dd></div>
@@ -69,4 +88,6 @@
     <button id="musicGraphClearCache" type="button" disabled>Очистить кэш</button>
   </div>
   <p id="musicGraphStatus" role="status" aria-live="polite"></p>
+    </div>
+  </details>
 </section><section class="settingsCard"><h2>Виджет</h2><label><input id="widgetOnTop" type="checkbox"> Поверх всех окон</label><br><label><input id="widgetRemember" type="checkbox"> Запоминать положение виджета</label><p>Если монитор отключён, виджет вернётся на доступный экран.</p><p>Колёсико над громкостью: шаг 5%. Над временной линией: перемотка на 5 секунд.</p><p id="widgetStatus" role="status"></p></section><section class="settingsCard"><h2>Цвет станции</h2><div class="themes"><button data-theme="classic">Классика</button><button data-theme="light">Солнечная</button><button data-theme="green">Зелёная орбита</button><button data-theme="purple">Фиолетовый космос</button></div></section><section class="settingsCard"><h2>Качество стриминга</h2><label for="streamQuality">Предпочтительное качество</label> <select id="streamQuality" aria-label="Качество"><option value="hifi">HiFi · FLAC</option><option value="high">HQ · 320 кбит/с</option><option value="mid">SQ · 128 кбит/с</option></select><p>HiFi — FLAC без потерь. Если он недоступен, плеер выберет HQ, затем SQ. Фактическое качество отображается справа в плеере.</p><p id="qualityStatus" role="status"></p></section><section class="settingsCard"><h2>Ровная громкость</h2><label class="normalizationSwitch"><input id="normalizationEnabled" type="checkbox" checked> Выравнивать громкость треков</label><p>Мягко сглаживает перепады между треками. Уменьшение и усиление ограничены 4 дБ. Локальная музыка анализируется в фоне; у нового онлайн-трека громкость подстраивается плавно по мере прослушивания. Файлы не изменяются.</p><p id="normalizationStatus" class="hint" role="status"></p></section><section class="settingsCard"><span class="eyebrow accent">ПОДКЛЮЧЕНИЕ АККАУНТА</span><h2>Твоя музыка уже ждёт.</h2><p class="sessionNote">Для воспроизведения войди на сайт именно через кнопку ниже. Окно сайта и плеер используют общую сохранённую веб-сессию. При проверке сайта пройди капчу в этом окне, затем нажми «Подключить сессию». Выходить из аккаунта не требуется.</p><p>1. Открой сайт. Если уже вошёл — повторная авторизация не нужна.<br>2. Заверши проверку сайта, если она появится.<br>3. Вернись сюда и нажми «Подключить сессию».</p><p id="authStatus" role="alert" aria-live="assertive" hidden></p><div class="loginActions"><button id="openLogin" class="primary">Открыть сайт / проверку ↗</button><button id="connect">Подключить сессию</button></div><p class="hint">Авторизация проходит на сайте Звука. Сессия сохраняется на этом компьютере. Закрытие главного окна сворачивает плеер в трей.</p><details><summary>Не получилось? Подключить по токену</summary><p>После входа открой в том же браузере<br><code>https://zvuk.com/api/tiny/profile</code><br>Скопируй значение поля token. Вставляй его только здесь — не отправляй в чат.</p><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Токен аккаунта"><button id="connectToken">Подключить по токену</button></details><button id="logout" class="danger">Выйти и удалить локальную сессию</button></section><section class="settingsCard"><h2>Диагностика воспроизведения</h2><p>Сначала попробуй включить трек в окне сайта и в плеере, затем сохрани отчёт. Он содержит коды ошибок и названия заголовков, без значений токенов, cookies и аудиоссылок.</p><button id="diagnosticsExport">Сохранить отчёт</button><p id="diagnosticsStatus" role="status"></p></section><section class="settingsCard"><h2>Доступ к аудио</h2><p>После отказа по лимиту устройств Orbita останавливает повторные запросы, включая перезапуск приложения. После решения вопроса можно разрешить одну новую проверку при следующем запуске трека. Повторный вход не требуется.</p><button id="retryAudio">Повторить проверку аудио</button></section><script src="i18n-catalog.js"></script><script src="i18n.js"></script><script src="i18n-dom.js"></script><script src="settings.js"></script><script src="discovery-copy.js"></script><script src="discovery-settings.js"></script></body></html>

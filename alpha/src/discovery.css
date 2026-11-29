@@ -469,3 +469,124 @@ body.settingsPage .tasteStatus {
 #albumsDiagnosticsList:empty {
   display: none;
 }
+
+
+/* Musical profile backup */
+#profileBackupHint,
+#profileBackupNote {
+  margin: 4px 0;
+}
+.profileBackupAuto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  cursor: pointer;
+}
+.profileBackupAuto input {
+  accent-color: var(--teal);
+}
+.profileBackupFolderRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.profileBackupFolderLabel {
+  color: var(--muted);
+}
+#profileBackupFolder {
+  flex: 1 1 240px;
+  min-width: 0;
+  border: 1px solid var(--soft-edge);
+  border-radius: 7px;
+  color: var(--ink);
+  background: var(--surface2);
+  padding: 9px;
+  font: inherit;
+}
+#profileBackupFolder::placeholder {
+  color: var(--muted);
+}
+.profileBackupFolderRow button {
+  flex: 0 0 auto;
+}
+.profileBackupActions {
+  margin: 12px 0 4px;
+}
+#profileBackupRunNow {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 13px;
+  font-size: 12px;
+}
+#profileBackupRunNow:hover {
+  color: var(--cream);
+  background: var(--surface2);
+}
+.profileBackupLast,
+#profileBackupStatus {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#profileBackupStatus:empty {
+  display: none;
+}
+
+/* Collapsible music graph */
+.musicGraphDetails {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: inherit;
+}
+.musicGraphDetails > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  list-style: none;
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.musicGraphDetails > summary::-webkit-details-marker {
+  display: none;
+}
+.musicGraphDetails > summary::after {
+  content: '';
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-right: 2px solid var(--teal);
+  border-bottom: 2px solid var(--teal);
+  transform: rotate(45deg);
+  transition: transform .18s;
+}
+.musicGraphDetails[open] > summary::after {
+  transform: rotate(-135deg);
+}
+.musicGraphDetails > summary:focus-visible {
+  outline: 2px solid var(--orange);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+#musicGraphSettings:has(> .musicGraphDetails:not([open])) {
+  padding-block: 16px;
+}
+.musicGraphBody {
+  margin-top: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .musicGraphDetails > summary::after {
+    transition: none;
+  }
+}
