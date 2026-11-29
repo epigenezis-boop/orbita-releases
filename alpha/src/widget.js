@@ -31,9 +31,12 @@ function drawBars() {
   const lower = index >> 1, upper = Math.min(lower + 1, 23);
   const strength = index % 2 ? (magnitudes[lower] + magnitudes[upper]) / 2 : magnitudes[lower];
   const target = lastState?.paused ? 0 : strength / 255;
-  const envelope = Math.sin(Math.PI * (index + .5) / 48) ** .67;
+  const position = (index + .5) / spectrumBars.length;
+  const edge = Math.sin(Math.PI * position);
+  const crest = Math.sin(2 * Math.PI * position - .42) ** 2;
+  const envelope = edge * (.34 + .66 * crest);
   current[index] += (target - current[index]) * (target > current[index] ? .25 : .13);
-  const value = current[index] * envelope;
+  const value = current[index] ** 1.12 * envelope;
   bar.style.removeProperty('height');
   bar.style.transform = 'scaleY(' + value.toFixed(3) + ')';
   bar.style.opacity = value < .012 ? '0' : '1';

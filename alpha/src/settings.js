@@ -11,7 +11,7 @@ $('streamQuality').onchange=async()=>{const b=$('streamQuality');b.disabled=true
 
 let latestUpdates;function renderUpdates(s){latestUpdates=s;
  $('updateVersion').textContent=OrbitaI18n.t('Версия ')+s.version+' · Orbita 2.0 Beta';$('updateAutomatic').checked=s.automatic;$('updateAutomatic').disabled=!s.supported;
- const messages={unsupported:OrbitaI18n.t('Автообновления в Orbita Alpha отключены.'),idle:s.checkedAt?OrbitaI18n.t('У тебя актуальная версия.'):OrbitaI18n.t('Обновления проверяются в фоне.'),checking:OrbitaI18n.t('Проверяю обновления…'),available:OrbitaI18n.t('Доступна версия ')+s.availableVersion+'.',downloading:OrbitaI18n.t('Загружаю версию ')+s.availableVersion+' — '+s.progress+'%.',downloaded:OrbitaI18n.t('Версия ')+s.availableVersion+OrbitaI18n.t(' готова. Установится при полном выходе из Orbita.'),error:s.error};
+ const messages={unsupported:OrbitaI18n.t('Автообновления отключены.'),idle:s.checkedAt?OrbitaI18n.t('У тебя актуальная версия.'):OrbitaI18n.t('Обновления проверяются в фоне.'),checking:OrbitaI18n.t('Проверяю обновления…'),available:OrbitaI18n.t('Доступна версия ')+s.availableVersion+'.',downloading:OrbitaI18n.t('Загружаю версию ')+s.availableVersion+' — '+s.progress+'%.',downloaded:OrbitaI18n.t('Версия ')+s.availableVersion+OrbitaI18n.t(' готова. Установится при полном выходе из Orbita.'),error:s.error};
  $('updateStatus').textContent=OrbitaI18n.message(messages[s.status]||'');$('updateCheck').disabled=!s.supported||['checking','downloading','downloaded'].includes(s.status);
  $('updateDownload').hidden=!s.availableVersion||!['available','error'].includes(s.status);$('updateInstall').hidden=s.status!=='downloaded';
 }

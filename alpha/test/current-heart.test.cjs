@@ -8,6 +8,6 @@ test('current-track hearts share pending request and update collection once',asy
 });
 test('widget sends exact displayed track id, hides heart on local tracks',()=>{
  const elements=new Map(),get=id=>{if(!elements.has(id))elements.set(id,{style:{},addEventListener(){},setAttribute(){},getAttribute(){},replaceChildren(){},append(){}});return elements.get(id)};let state,action;
- const ctx={OrbitaI18n:require('../src/i18n.js'),document:{getElementById:get,createElement:()=>({style:{}}),createElementNS:()=>({setAttribute(){},append(){}}),documentElement:{dataset:{}}},window:{addEventListener(){},mini:{action:(...x)=>action=x,onState:fn=>state=fn,onTheme(){},onSpectrum(){}}}};
+ const ctx={OrbitaI18n:require('../src/i18n.js'),document:{getElementById:get,querySelector:get,addEventListener(){},createElement:()=>({style:{}}),createElementNS:()=>({setAttribute(){},append(){}}),documentElement:{dataset:{}}},Event:class {},cancelAnimationFrame(){},window:{addEventListener(){},dispatchEvent(){},mini:{action:(...x)=>action=x,onState:fn=>state=fn,onTheme(){},onSpectrum(){}}}};
  vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/widget.js'),'utf8'),ctx);state({trackId:'123',canLike:true,liked:true,volume:.7});get('like').onclick();assert.deepEqual(action,['like','123']);assert.equal(get('like').disabled,true);state({trackId:'local-1',canLike:false});assert.equal(get('like').hidden,true);
 });

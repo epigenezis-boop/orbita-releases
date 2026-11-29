@@ -22,6 +22,32 @@
     window.dispatchEvent(new Event('orbita-appearance'));
   }
 
+  const orbit = document.getElementById('orbitPanel');
+  if (orbit) {
+    const header = document.getElementById('searchForm').parentElement;
+    const headerSlot = document.getElementById('orbitHeaderSlot');
+    const canvas = document.getElementById('visualizer');
+    const orbitHead = orbit.querySelector('.orbitHead');
+    const orbitCopy = orbit.querySelector('.orbitHeadCopy');
+    const orbitActions = orbit.querySelector('.orbitHeadActions');
+
+    function placeOrbitControls() {
+      const inOrbit = root.dataset.shell === 'ryoku' && !orbit.hidden;
+      headerSlot.hidden = !inOrbit;
+      if (inOrbit && canvas.parentElement !== orbitCopy) {
+        orbitCopy.append(canvas);
+        headerSlot.append(orbitActions);
+      } else if (!inOrbit && canvas.parentElement !== header) {
+        header.prepend(canvas);
+        orbitHead.append(orbitActions);
+      }
+    }
+
+    new MutationObserver(placeOrbitControls).observe(orbit, { attributes: true, attributeFilter: ['hidden'] });
+    window.addEventListener('orbita-appearance', placeOrbitControls);
+    placeOrbitControls();
+  }
+
   const ranges = Array.from(document.querySelectorAll('.player input[type="range"], .miniPlayer input[type="range"]'));
   function paintRanges() {
     if (root.dataset.shell !== 'ryoku') return;

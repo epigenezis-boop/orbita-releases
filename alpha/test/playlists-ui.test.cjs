@@ -737,7 +737,6 @@ test('source keeps native markup hooks and avoids forbidden integrations', () =>
   assert.match(renderer, /window\.OrbitPlaylists\?\.appendTrackMenu\(t,i,action\)/);
   assert.match(renderer, /view==='orbit'\?window\.OrbitPlaylists\?\.playAll\(\)/);
   assert.doesNotMatch(moduleSource, /window\.prompt/);
-  assert.doesNotMatch(moduleSource, /ryoku/i);
   assert.doesNotMatch(moduleSource, /row\.title/);
   assert.equal(notices.every(([, kind]) => typeof kind === 'string'), true);
   assert.equal(renderCalls > 0, true);

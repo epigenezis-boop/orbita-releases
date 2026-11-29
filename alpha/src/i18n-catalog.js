@@ -1,6 +1,8 @@
 (function(root,data){if(typeof module==='object'&&module.exports)module.exports=data;else root.OrbitaCatalog=data;})(typeof globalThis==='object'?globalThis:this,{
   "Подборки из «Моей орбиты»": "Playlists from My Orbit",
   "Оформление": "Appearance",
+  "Подключение аккаунта": "Connect account",
+  "Автообновления отключены.": "Automatic updates are disabled.",
   "Оболочка": "Interface",
   "Тема Ryoku": "Ryoku theme",
   "Открыть очередь": "Open queue",

@@ -3,7 +3,13 @@ function applyTheme(t){document.documentElement.dataset.theme=t;}
 window.desktop.onTheme?.(applyTheme);call('theme-get').then(applyTheme).catch(()=>{});
 window.desktop.onAccountChanged?.(async()=>{try{const p=await call('restore');sessionTicket++;detailHistory.length=0;account(p);likedIds=[];likedTracks=[];likedOffset=0;if(p)await sync();else{stopWave();playTicket++;audio.pause();audio.removeAttribute('src');audio.load();queue=[];queueOrder.reset();index=-1;visible=[];updateQueue();$('playlists').replaceChildren();$('nowTitle').textContent=OrbitaI18n.t('Выбери, что послушать');$('nowArtist').textContent='';render();}}catch(e){notice(e.message);}});
 const symbols={prev:'M15 5 7 12l8 7V5z M4 5v14',next:'m9 5 8 7-8 7V5z M20 5v14',shuffle:'M3 6h3l12 12h3 M17 14l4 4-4 4 M3 18h3l4-4 M14 10l4-4h3 M17 2l4 4-4 4',repeat:'M5 7h12l-3-3 M19 17H7l3 3 M19 7a7 7 0 0 1 0 7 M5 17a7 7 0 0 1 0-7'};
-for(const [id,d] of Object.entries(symbols)){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',d);svg.append(p);$(id).replaceChildren(svg);}
+for(const [id,d] of Object.entries(symbols)){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',d);svg.append(p);svg.classList.add('classicIcon');
+ const ryoku=svg.cloneNode(false);
+ ryoku.classList.replace('classicIcon','ryokuIcon');
+ const use=document.createElementNS(svg.namespaceURI,'use');
+ use.setAttribute('href','ryoku-icons.svg#'+id);
+ ryoku.append(use);
+ $(id).replaceChildren(svg,ryoku);}
 
 const canvas = $('visualizer');
 const ctx = canvas.getContext('2d');
@@ -26,6 +32,15 @@ function magnitude(index, count) {
  return fft?.[Math.floor(Math.pow(index / (count - 1), 1.9) * 300)] || 0;
 }
 
+function bandMagnitude(index, count) {
+ if (!fft) return 0;
+ const first = Math.floor((index / count) ** 1.9 * 300);
+ const last = Math.ceil(((index + 1) / count) ** 1.9 * 300);
+ let peak = 0;
+ for (let bin = first; bin < last; bin++) peak = Math.max(peak, fft[bin]);
+ return peak;
+}
+
 function drawClassic(width, height, colors) {
  const accent = colors.getPropertyValue('--teal').trim() || '#59d4c5';
  ctx.fillStyle = accent;
@@ -42,7 +57,15 @@ function drawClassic(width, height, colors) {
 }
 
 function drawRyoku(width, height) {
- const gradient = ctx.createLinearGradient(0, height * .15, 0, height * .85);
+ const baseline = Math.round(height * .80);
+ const horizon = ctx.createLinearGradient(0, 0, width, 0);
+ horizon.addColorStop(0, '#ff795a00');
+ horizon.addColorStop(.25, '#ff795a60');
+ horizon.addColorStop(.75, '#ff795a60');
+ horizon.addColorStop(1, '#ff795a00');
+ ctx.fillStyle = horizon;
+ ctx.fillRect(0, baseline, width, 1);
+ const gradient = ctx.createLinearGradient(0, 0, 0, baseline);
  gradient.addColorStop(0, '#ffbe84');
  gradient.addColorStop(.5, '#fa8070');
  gradient.addColorStop(1, '#e44e60');
@@ -51,13 +74,14 @@ function drawRyoku(width, height) {
  ctx.shadowColor = '#ff795a';
  ctx.shadowBlur = 7;
  const step = width / mainLevels.length;
+ const lineWidth = Math.max(1, Math.min(2 * devicePixelRatio, step * .28));
  mainLevels.forEach((value, index) => {
   if (value < .012) return;
   const envelope = Math.sin(Math.PI * (index + .5) / mainLevels.length) ** .7;
-  const bar = Math.max(1, height * .86 * value * envelope);
+  const bar = Math.max(1, baseline * value * envelope);
   const x = (index + .5) * step;
   ctx.beginPath();
-  ctx.roundRect(x - step * .15, (height - bar) / 2, Math.max(1, step * .3), bar, 2);
+  ctx.roundRect(x - lineWidth / 2, baseline - bar, lineWidth, bar, lineWidth / 2);
   ctx.fill();
  });
  ctx.restore();
@@ -73,9 +97,10 @@ function draw(timestamp) {
  const width = canvas.width, height = canvas.height;
  if (!width || !height) return;
  const ryoku = document.documentElement.dataset.shell === 'ryoku';
+ const measure = ryoku ? bandMagnitude : magnitude;
  if (!audio.paused) sample();
  for (let i = 0; i < mainLevels.length; i++) {
-  const target = audio.paused ? 0 : magnitude(i, mainLevels.length) / 255;
+  const target = audio.paused ? 0 : measure(i, mainLevels.length) / 255;
   mainLevels[i] = ryoku ? mainLevels[i] + (target - mainLevels[i]) * (target > mainLevels[i] ? .48 : .2) : target;
  }
  ctx.clearRect(0, 0, width, height);
@@ -87,7 +112,8 @@ function draw(timestamp) {
 // Sample a non-audible tap on the existing output, only while the widget needs it.
 function publishWidgetLevels() {
  if (!audio.paused) sample();
- window.desktop.publishSpectrum?.(Array.from({ length: 24 }, (_, i) => audio.paused ? 0 : magnitude(i, 24)));
+ const measure = document.documentElement.dataset.shell === 'ryoku' ? bandMagnitude : magnitude;
+ window.desktop.publishSpectrum?.(Array.from({ length: 24 }, (_, i) => audio.paused ? 0 : measure(i, 24)));
 }
 
 function syncSpectrum() {
