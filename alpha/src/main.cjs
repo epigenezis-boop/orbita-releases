@@ -40,7 +40,7 @@ const appearance=new (require('./appearance-store.cjs').AppearanceStore)(path.jo
 ipcMain.on('appearance-current',event=>{
  event.returnValue=[ [win,ui], [mini,widgetUI], [settingsWindow,settingsUI] ].some(([window,url])=>isSurface(event,window,url))?appearance.value:null;
 });
-const surfaceIcon=()=>path.join(__dirname,appearance.value.shell==='ryoku'?'ryoku-icon.png':'icon.png');
+const surfaceIcon=()=>path.join(__dirname,appearance.value.shell==='ryoku'?'ryoku-icon.png':'classic-icon.png');
 function publishSpectrumVisibility(){
  if(!win||win.isDestroyed()||!mini||mini.isDestroyed())return;
  const enabled=appearance.value.visualizer;
@@ -57,9 +57,9 @@ function request(route,body,token,signal){diagnostics.add('api-call',{source:'ap
 function harden(w){w.webContents.setWindowOpenHandler(()=>({action:'deny'}));w.webContents.on('will-navigate',e=>e.preventDefault());}
 function authWindow(){
  if(auth&&!auth.isDestroyed()){auth.show();return;}
- auth=new BrowserWindow({width:1000,height:800,title:i18n.t('Вход на zvuk.com — после входа вернитесь в плеер'),autoHideMenuBar:true,webPreferences:{...prefs,session:web}});
+ auth=new BrowserWindow({width:1000,height:800,icon:surfaceIcon(),title:i18n.t('Вход на zvuk.com — после входа вернитесь в плеер'),autoHideMenuBar:true,webPreferences:{...prefs,session:web}});
  const secure=url=>{try{return new URL(url).protocol==='https:';}catch{return false;}};
- const secureWindow=w=>{for(const event of ['will-navigate','will-redirect'])w.webContents.on(event,(e,url)=>{if(!secure(url))e.preventDefault();});w.webContents.setWindowOpenHandler(({url})=>secure(url)?{action:'allow',overrideBrowserWindowOptions:{autoHideMenuBar:true,webPreferences:{...prefs,session:web}}}:{action:'deny'});w.webContents.on('did-create-window',child=>{authChildren.add(child);child.on('closed',()=>authChildren.delete(child));secureWindow(child);});};
+ const secureWindow=w=>{for(const event of ['will-navigate','will-redirect'])w.webContents.on(event,(e,url)=>{if(!secure(url))e.preventDefault();});w.webContents.setWindowOpenHandler(({url})=>secure(url)?{action:'allow',overrideBrowserWindowOptions:{autoHideMenuBar:true,icon:surfaceIcon(),webPreferences:{...prefs,session:web}}}:{action:'deny'});w.webContents.on('did-create-window',child=>{authChildren.add(child);child.on('closed',()=>authChildren.delete(child));secureWindow(child);});};
  secureWindow(auth);auth.on('closed',()=>{auth=null;});auth.loadURL('https://zvuk.com/').catch(()=>{});
 }
 function handle(name,fn,scope){ipcMain.handle(name,async(e,...args)=>{const fromMain=e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame&&e.senderFrame.url===ui;const fromSettings=settingsWindow&&!settingsWindow.isDestroyed()&&e.sender===settingsWindow.webContents&&e.senderFrame===settingsWindow.webContents.mainFrame&&e.senderFrame.url===pathToFileURL(path.join(__dirname,'settings.html')).href&&['quality-get','quality-set','auth-open','connect','restore','logout','theme-get','theme-set','diagnostics-export','normalization-get','normalization-set','stream-unblock','updates-get','updates-check','updates-download','updates-auto','updates-install','language-set','widget-get','widget-set'].includes(name);const settingsSender=scope==='settings'&&settingsWindow&&!settingsWindow.isDestroyed()&&e.sender===settingsWindow.webContents&&e.senderFrame===settingsWindow.webContents.mainFrame&&e.senderFrame.url===pathToFileURL(path.join(__dirname,'settings.html')).href;if(!(scope==='settings'?settingsSender:scope==='main'?fromMain:fromMain||fromSettings))throw new Error('Forbidden');try{return {ok:true,value:await fn(...args)};}catch(error){if(scope)return {ok:false,error:error instanceof DiscoveryError?error.message:'internal'};const code=String(error.message||'').match(/\[([A-Z0-9_\/]+)\]/)?.[1]||'UNKNOWN';diagnostics.add('api-error',{source:'application',stage:name,error:code});return {ok:false,error:error.message};}});}
@@ -79,7 +79,7 @@ app.whenReady().then(async()=>{
  handle('stream-unblock',()=>{streamRequests.unblock();return true;});
  const workArea=screen.getPrimaryDisplay().workArea;
  win=new BrowserWindow({width:Math.min(1440,workArea.width),height:Math.min(940,workArea.height),minWidth:1050,minHeight:700,backgroundColor:'#12141d',title:titleFor('Orbita Alpha — музыкальная станция'),icon:surfaceIcon(),autoHideMenuBar:true,webPreferences:{...prefs,backgroundThrottling:false,preload:path.join(__dirname,'preload.cjs')}});harden(win);win.loadFile(path.join(__dirname,'index.html'));Menu.setApplicationMenu(null);
- const widgetSize=()=>appearance.value.shell==='ryoku'?{width:660,height:266}:{width:520,height:200};
+ const widgetSize=()=>appearance.value.shell==='ryoku'?{width:660,height:266}:{width:480,height:200};
  const widgetPrefs=new (require('./widget-preferences.cjs').WidgetPreferences)(path.join(profileData,'orbita-widget.json'));
  mini=new BrowserWindow({...widgetSize(),show:false,frame:false,resizable:false,maximizable:false,minimizable:false,alwaysOnTop:widgetPrefs.value.alwaysOnTop,skipTaskbar:true,transparent:true,hasShadow:false,backgroundColor:'#00000000',title:titleFor('Orbita Alpha — мини-плеер'),icon:surfaceIcon(),webPreferences:{...prefs,backgroundThrottling:false,preload:path.join(__dirname,'widget-preload.cjs')}});harden(mini);mini.loadFile(path.join(__dirname,'widget.html'));
  const {installWindowModes,widgetPosition}=require('./window-modes.cjs');const {fitBounds}=require('./widget-preferences.cjs');
@@ -116,7 +116,7 @@ app.whenReady().then(async()=>{
    if(placed)positionWidget();
    const icon=surfaceIcon();
    tray?.setImage(nativeImage.createFromPath(icon));
-   for(const window of [win,mini,settingsWindow]){
+   for(const window of [win,mini,settingsWindow,auth,...authChildren]){
     if(window&&!window.isDestroyed())window.setIcon(icon);
    }
   }

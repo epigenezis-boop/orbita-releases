@@ -12,7 +12,7 @@
     root.dataset.shell = saved.shell === 'ryoku' ? 'ryoku' : 'classic';
     root.dataset.ryokuTheme = saved.ryokuTheme === 'light' ? 'light' : 'dark';
     root.dataset.visualizer = String(saved.visualizer !== false);
-    const art = root.dataset.shell === 'ryoku' ? 'ryoku-icon.svg' : 'icon.png';
+    const art = root.dataset.shell === 'ryoku' ? 'ryoku-icon.svg' : 'classic-icon.svg';
     for (const icon of document.querySelectorAll('.brand img, .miniBrandIcon')) icon.src = art;
     if (shell) {
       shell.value = root.dataset.shell;

@@ -668,7 +668,6 @@ html:not([data-shell="ryoku"]) #miniQueue { display: none; }
 [data-shell="ryoku"] .miniPlayer label { grid-column: 7; margin: 0; justify-content: end; color: var(--ink); }
 [data-shell="ryoku"] .miniPlayer #volume { width: min(75px, 70%); }
 [data-shell="ryoku"] :is(.miniVolumeNote, .classicGlyph) { display: none; }
-[data-shell="ryoku"] .miniPlayer #cover[src="icon.png"] { content: url('ryoku-icon.svg'); }
 [data-shell="ryoku"] .miniPlayer footer { gap: 12px; margin-top: 13px; }
 [data-shell="ryoku"] .miniPlayer footer span { font: 600 11px var(--body-font) !important; }
 [data-shell="ryoku"] #miniSpectrum {

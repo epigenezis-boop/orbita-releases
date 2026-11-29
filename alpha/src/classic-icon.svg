@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <clipPath id="tile"><rect x="6" y="6" width="244" height="244" rx="45"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="256" height="256" fill="#19191a"/>
+    <path fill="#b6271b" d="M0 192h256v16H0z"/>
+    <path fill="#f26611" d="M0 208h256v16H0z"/>
+    <path fill="#ffae28" d="M0 224h256v16H0z"/>
+    <path fill="#ffe6a4" d="M0 240h256v16H0z"/>
+    <ellipse cx="128" cy="115" rx="113" ry="27" transform="rotate(-23 128 115)"
+      fill="none" stroke="#ffe9af" stroke-width="12"/>
+    <circle cx="127" cy="120" r="61" fill="#19191a" stroke="#ffe9af" stroke-width="6"/>
+    <path d="M15 115a113 27 0 0 0 226 0" transform="rotate(-23 128 115)"
+      fill="none" stroke="#ffe9af" stroke-width="18" stroke-linecap="round"/>
+    <circle cx="187" cy="45" r="12" fill="#f46a14"/>
+  </g>
+  <rect x="6" y="6" width="244" height="244" rx="45" fill="none" stroke="#fff0c5" stroke-width="4"/>
+</svg>

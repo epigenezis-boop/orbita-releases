@@ -1,9 +1,10 @@
 let currentTrackId='';
+const coverFallback=()=>document.documentElement.dataset.shell==='ryoku'?'ryoku-icon.svg':'classic-icon.svg';
 const $=id=>document.getElementById(id);const time=n=>Number.isFinite(n)&&n>=0?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'0:00';
 for(const [id,action] of Object.entries({expand:'expand',hide:'hide',miniQueue:'queue',prev:'prev',next:'next',play:'toggle'}))$(id).onclick=()=>window.mini.action(action);
 $('seek').oninput=e=>window.mini.action('seek',Number(e.target.value));$('volume').oninput=e=>window.mini.action('volume',Number(e.target.value));
 $('like').onclick=()=>{if(!$('like').disabled){$('like').disabled=true;window.mini.action('like',currentTrackId);}};
-let seeking=false;let lastState;function renderMini(s){lastState=s;currentTrackId=s.trackId||'';$('like').hidden=!s.canLike;$('like').disabled=!s.canLike||s.likePending;$('like').textContent=s.liked?'♥':'♡';$('like').setAttribute('aria-pressed',String(!!s.liked));$('like').setAttribute('aria-label',s.liked?OrbitaI18n.t('Убрать из любимых'):OrbitaI18n.t('Добавить в любимые'));$('title').textContent=s.title||OrbitaI18n.t('Твоя музыка рядом');$('artist').textContent=s.artist||OrbitaI18n.t('Выбери трек в основном окне');setPlayIcon(s.paused);$('miniQualityText').textContent=s.quality||'';document.querySelector('.miniQuality').hidden=!s.quality;syncBars();$('elapsed').textContent=time(s.time);$('duration').textContent=time(s.duration);if(!seeking)$('seek').value=s.duration?s.time/s.duration:0;$('volume').value=s.volume;window.dispatchEvent(new Event('orbita-ranges'));if(s.cover!==undefined){const cover=s.cover||'icon.png';if($('cover').getAttribute('src')!==cover)$('cover').src=cover;}}window.addEventListener('orbita-language',()=>{if(lastState)renderMini(lastState);else setPlayIcon(true);});$('cover').onerror=()=>{$('cover').src='icon.png';};
+let seeking=false;let lastState;function renderMini(s){lastState=s;currentTrackId=s.trackId||'';$('like').hidden=!s.canLike;$('like').disabled=!s.canLike||s.likePending;$('like').textContent=s.liked?'♥':'♡';$('like').setAttribute('aria-pressed',String(!!s.liked));$('like').setAttribute('aria-label',s.liked?OrbitaI18n.t('Убрать из любимых'):OrbitaI18n.t('Добавить в любимые'));$('title').textContent=s.title||OrbitaI18n.t('Твоя музыка рядом');$('artist').textContent=s.artist||OrbitaI18n.t('Выбери трек в основном окне');setPlayIcon(s.paused);$('miniQualityText').textContent=s.quality||'';document.querySelector('.miniQuality').hidden=!s.quality;syncBars();$('elapsed').textContent=time(s.time);$('duration').textContent=time(s.duration);if(!seeking)$('seek').value=s.duration?s.time/s.duration:0;$('volume').value=s.volume;window.dispatchEvent(new Event('orbita-ranges'));if(s.cover!==undefined){const cover=s.cover||coverFallback();if($('cover').getAttribute('src')!==cover)$('cover').src=cover;}}window.addEventListener('orbita-language',()=>{if(lastState)renderMini(lastState);else setPlayIcon(true);});$('cover').onerror=()=>{$('cover').src=coverFallback();};
 
 window.mini.onTheme(t=>document.documentElement.dataset.theme=t);
 
@@ -69,7 +70,11 @@ function syncBars() {
 window.mini.onSpectrumVisibility?.(visible => { spectrumVisible = visible; syncBars(); });
 window.mini.onSpectrum?.(levels => { magnitudes = Array.from(levels); syncBars(); });
 document.addEventListener('visibilitychange', syncBars);
-window.addEventListener('orbita-appearance', syncBars);
+function syncCoverFallback(){
+ if (['classic-icon.svg','ryoku-icon.svg'].includes($('cover').getAttribute('src'))) $('cover').src=coverFallback();
+}
+syncCoverFallback();
+window.addEventListener('orbita-appearance',()=>{syncCoverFallback();syncBars();});
 window.mini.onState(renderMini);
 syncBars();
 
