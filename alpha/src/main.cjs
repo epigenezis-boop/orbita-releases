@@ -207,16 +207,17 @@ function registerDiscovery() {
    };
    const playlistProvider = createPlaylistProvider({
     searchZvuk: async (query, signal) => (await api.search(query, null, signal)).tracks,
-    tracksZvuk: async (ids) => api.tracks(ids),
+    tracksZvuk: async (ids, signal) => api.tracks(ids, signal),
     graph: playlistGraph,
     connected: () => Boolean(accountSession?.profile && api.token),
     catalogScope,
     cache: musicGraph?.cache,
    });
+   const { variation, familiarWeight } = require('./playlists/autonomous.cjs');
    let snapshotFavorites;
    let favoritesToken;
    const familiarMetadata = new Map();
-   const familiarTracks = async (entries, { signal, history }) => {
+   const familiarTracks = async (entries, { signal, history, salt, limit }) => {
     const token = api.token;
     if (!token || !accountSession?.profile) return [];
     if (favoritesToken !== token) { favoritesToken = token; snapshotFavorites = null; familiarMetadata.clear(); }
@@ -226,10 +227,16 @@ function registerDiscovery() {
       snapshotFavorites = { ids: collection.tracks.map(({ id }) => String(id)), expires: Date.now() + 120000 };
      } catch { signal?.throwIfAborted(); }
     }
-    const picks = new Map(entries.map((entry) => [entry.id, entry.weight]));
-    for (const id of snapshotFavorites?.ids || []) picks.set(id, 5);
+    const picks = new Map(entries.map(entry => [entry.id, entry]));
+    const favoriteIds = snapshotFavorites?.ids || [];
+    for (const id of favoriteIds) {
+     const entry = picks.get(id);
+     picks.set(id, { ...entry, weight: Math.max(entry?.weight || 0, 3.4) });
+    }
+    const now = Date.now();
     const ids = [...picks].filter(([id]) => /^\d{1,24}$/.test(id) && !history.has('zvuk:' + id))
-     .sort((a, b) => b[1] - a[1]).slice(0, 180).map(([id]) => id);
+     .map(([id, entry]) => [id, familiarWeight(entry, now) + variation(id, salt) * 2.5])
+     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit).map(([id]) => id);
     const missing = ids.filter(id => (familiarMetadata.get(id)?.until || 0) < Date.now());
     for (let at = 0; at < missing.length; at += 60) {
      signal?.throwIfAborted();
@@ -243,7 +250,9 @@ function registerDiscovery() {
      const keep = new Set(ids);
      for (const id of familiarMetadata.keys()) if (!keep.has(id)) familiarMetadata.delete(id);
     }
-    return api.token === token ? ids.flatMap(id => familiarMetadata.has(id) ? [familiarMetadata.get(id).track] : []) : [];
+    return api.token === token ? {
+     favoriteIds, tracks: ids.flatMap(id => familiarMetadata.has(id) ? [familiarMetadata.get(id).track] : []),
+    } : [];
    };
    const playlistEngine = createPlaylistEngine({
     store: playlistStore,
@@ -448,10 +457,15 @@ function registerDiscovery() {
  handle('playlist-delete', id => playlistCall('remove', id), 'main');
  handle('playlist-update', id => playlistCall('update', id, { reason: 'manual' }), 'main');
  handle('orbit-mix-cancel', () => { playlistService?.cancelMix(); return true; }, 'main');
- handle('orbit-mix-generate', (novelty, refill, excluded) => {
+ handle('orbit-mix-generate', (novelty, refill, excluded, queueTail) => {
   if (!api.token || !accountSession?.profile) throw Error('mix-zvuk-required');
   const ids = Array.isArray(excluded) ? excluded.slice(-300).filter(id => typeof id === 'string' && /^\d{1,24}$/.test(id)) : [];
-  return playlistCall('mix', { novelty, refill: refill === true, excluded: ids });
+  const { queueIdentity } = require('./playlists/autonomous.cjs');
+  const tail = Array.isArray(queueTail) ? queueTail.slice(-2).map(item => queueIdentity({
+   artist: String(item?.artist || '').slice(0, 200), albumId: String(item?.albumId || '').slice(0, 36),
+   album: String(item?.album || '').slice(0, 200),
+  }, typeof item?.familiar === 'boolean' ? item.familiar : undefined)) : [];
+  return playlistCall('mix', { novelty, refill: refill === true, excluded: ids, tail });
  }, 'main');
  handle('playlist-cancel', id => playlistService ? playlistService.cancel(id) : false, 'main');
  handle('playlist-novelty-get', () => playlistService ? playlistService.preferences() : { mixNovelty: 50, minItems: 10 }, 'main');

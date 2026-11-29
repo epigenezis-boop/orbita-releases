@@ -20,7 +20,8 @@ const {
   mergeConfig,
 } = require('./config.cjs');
 
-const { themeEvidence, streamingEvidence } = require('./autonomous.cjs');
+const { randomInt } = require('node:crypto');
+const { THEME_TAGS, themeEvidence, streamingEvidence, variation, familiarWeight, sequenceMix } = require('./autonomous.cjs');
 
 const SOURCE = Object.freeze({
   LISTENBRAINZ: 'listenbrainz',
@@ -932,57 +933,6 @@ async function requestDiscovery(discovery, seeds, mode, model, config, signal, c
   return result;
 }
 
-// One bounded adaptive pool. Requests stop when the selected pool can meet the
-// target (selection is cheap and synchronous), when a request adds nothing new,
-// or when the hard call budget is exhausted. There is no unbounded retry.
-async function collectPool({
-  discovery, seedSets, rule, model, config, signal, state, target,
-  poolGoal = target, estimateSelected, localEstimate = 0,
-}) {
-  const pool = { candidates: [], errors: [], calls: 0, seedIds: [] };
-  const seen = new Set();
-  const attempted = new Set();
-  const maxCalls = Math.max(1, Number(config.pool?.maxCalls) || 4);
-  const maxCandidates = Math.max(1, Number(config.pool?.maxCandidates) || 120);
-  const modes = modesForRule(rule, config);
-  const cache = { identify: new Map() };
-
-  if (!seedSets.length) return pool;
-
-  for (let call = 0; call < maxCalls; call++) {
-    const seeds = seedSets[call % seedSets.length];
-    const mode = modes[call % modes.length];
-    const signature = seeds.join('|') + '|' + mode;
-    if (!seeds.length || attempted.has(signature)) break;
-    attempted.add(signature);
-
-    checkAbort(signal);
-    const response = await requestDiscovery(
-      discovery, seeds, mode, model, config, signal, cache,
-    );
-    pool.calls++;
-    for (const error of response.errors) pushError(state, error);
-    for (const id of response.seedIds) if (!pool.seedIds.includes(id)) pool.seedIds.push(id);
-
-    const added = collectNewCandidates(pool.candidates, response.candidates, seen, maxCandidates);
-    pool.candidates.push(...added);
-
-    emitProgress(state.onProgress, {
-      stage: 'pool',
-      call: pool.calls,
-      candidates: pool.candidates.length,
-      target,
-      matched: added.length,
-    });
-
-    if (added.length === 0) break;
-    const selected = estimateSelected(pool.candidates);
-    if (selected + localEstimate >= poolGoal) break;
-  }
-
-  return pool;
-}
-
 // ---------------------------------------------------------------------------
 // Selection rules
 // ---------------------------------------------------------------------------
@@ -1087,7 +1037,7 @@ function viewArtistKeys(view) {
 }
 
 function relaxedCopy(view, textValue) {
-  return { ...view, relaxed: true, relaxedText: textValue };
+  return { ...view, baseView: view, relaxed: true, relaxedText: textValue };
 }
 
 // Emit slots in the requested familiar/unfamiliar ratio, then append the
@@ -1275,7 +1225,9 @@ function selectMixDay(discoveryViews, localViews, model, config, preferences, op
 function themeLevel(ruleKey, view) {
   if (themeEvidence(ruleKey, view.tags)) return 3;
   if (themeEvidence(ruleKey, view.releaseTags || [])) return 2;
-  return Number(Boolean(view.artistTheme));
+  if (view.candidate?.thematicSource === 'recording') return 3;
+  if (view.candidate?.thematicSource === 'release-group') return 2;
+  return Number(Boolean(view.artistTheme || view.candidate?.thematicSource === 'artist'));
 }
 
 function selectForRule(ruleKey, views, model, config, target, options = {}) {
@@ -1647,11 +1599,12 @@ async function resolveDiscoveryViews(views, context) {
     if (items.length >= limit) break;
     checkAbort(signal);
     attempted++;
+    context.onAttempt?.(view);
     let item;
     try {
       item = view.source === SOURCE.LOCAL
         ? await provider.resolveLocal(view.localTrack, { signal })
-        : view.familiarItem || await provider.resolveDiscovery(view.candidate, { playlistId, signal });
+        : view.familiarItem || await provider.resolveDiscovery(view.candidate, { playlistId, signal, searchMemo: context.searchMemo });
       checkAbort(signal);
     } catch (error) {
       if (isAbort(error, signal)) throw error;
@@ -1708,6 +1661,7 @@ async function resolveDiscoveryViews(views, context) {
     }
     if (view.source === SOURCE.LOCAL) normalized.source = SOURCE.LOCAL;
     items.push(normalized);
+    context.onMatch?.(normalized);
   }
 
   return { items, unavailable, rejections, attempted };
@@ -2186,246 +2140,230 @@ function createPlaylistEngine({
   }
 
   async function generateItems({
-    record, key, rule, model, playlistId, signal, state, preferences, onProgress, avoid, target, mixHistory,
+    key, rule, model, playlistId, signal: userSignal, state, preferences, onProgress, avoid, target,
+    mixHistory, tail = [], budget,
   }) {
-    const seedSets = deriveSeedSets(model, key, settings);
-    const history = mixHistory || (key === 'weekly_discoveries' ? await historyOf(store, playlistId) : new Set());
     const mix = key === 'mix_day';
-    // Automatic recommendations are streaming-only. Local listening can still
-    // influence the Taste profile, but local files never enter the candidate
-    // pool, headline novelty selection or emergency fallback.
-    const localViews = [];
-    const familiar = [];
-    if (mix || themeEvidence(key, []) !== null) {
-      const tracks = await familiarTracks([...model.streaming.signals.values()], { signal, history });
-      checkAbort(signal);
-      for (const track of tracks) {
-        const item = provider.resolveCurrentTrack?.({ ...track, source: 'zvuk' });
-        if (!item || !isStreamingItem(item) || history.has('zvuk:' + item.providerTrackId)) continue;
-        const prior = model.streaming.signals.get(item.providerTrackId);
-        const recordingId = item.recordingId ?? prior?.recordingId;
-        if (history.has(String(recordingId))) continue;
-        const recording = model.index.recordingsById.get(entityKey(recordingId));
-        const candidate = { id: recording?.mbid || 'zvuk:' + item.providerTrackId, recordingId,
-          artist: track.artist, artists: (track.artists || []).map((a) => ({ name: a.title })), source: SOURCE.TASTE };
-        const view = createCandidateView(candidate, familiar.length, model, graph);
-        view.familiarRecording = true;
-        view.affinity += (prior?.weight || 3) + (recordingId == null ? model.streaming.outcomes.get(item.providerTrackId) || 0 : 0);
-        view.familiarItem = item;
-        if (!prior) model.streaming.signals.set(item.providerTrackId, { weight: 4 });
-        familiar.push(view);
+    const tagGroups = THEME_TAGS[key];
+    const deadline = AbortSignal.timeout(budget?.ms ?? settings.pool.maxMs);
+    const signal = userSignal ? AbortSignal.any([userSignal, deadline]) : deadline;
+    const history = mixHistory || (key === 'weekly_discoveries' ? await historyOf(store, playlistId) : new Set());
+    const maxCalls = Math.min(budget?.calls ?? 10, settings.pool.maxCalls);
+    const maxCandidates = Math.min(budget?.candidates ?? 300, settings.pool.maxCandidates);
+    const seen = new Set(), identities = new Set(), queried = new Set(), requested = new Set();
+    const searchMemo = new Map(), themeArtists = new Map();
+    const views = [], items = [];
+    const rejections = new Map();
+    const accumulator = { recordings: new Set(), providers: new Set(), artistCounts: new Map() };
+    const modes = modesForRule(rule, settings);
+    const seeds = deriveSeedSets(model, key, settings);
+    const desiredNew = Math.round(target * preferences.mixNovelty / 100);
+    let calls = 0, selectedTotal = 0, unavailable = 0, familiarExamined = 0;
+    const salt = randomInt(0x7fffffff);
+
+    function addViews(incoming) {
+      views.push(...markCrossOverlap(markHistory(incoming.filter(view => !hasAny(history, view.recordingKeys)), history), avoid));
+    }
+
+    async function fill({ relaxed = false, fallback = false, overlap = false } = {}) {
+      while (items.length < target) {
+        checkAbort(signal);
+        const remaining = views.filter(view => !view.used && (overlap || !view.crossOverlap));
+        if (!remaining.length) break;
+        const slots = target - items.length;
+        const pickOptions = { artistCounts: accumulator.artistCounts, allowRelaxed: relaxed };
+        let selected;
+        if (mix) {
+          const counts = summarizeItemNovelty(items, preferences);
+          const desired = {
+            unfamiliar: Math.max(0, desiredNew - counts.unfamiliar),
+            familiar: Math.max(0, target - desiredNew - counts.familiar),
+          };
+          selected = selectMixDay(remaining, [], model, settings, preferences, {
+            ...pickOptions, limit: slots, desired,
+          }).views;
+          if (!selected.length && fallback) {
+            selected = selectMixDay(remaining, [], model, settings, preferences, {
+              ...pickOptions, limit: slots, desired: { familiar: slots, unfamiliar: slots },
+            }).views;
+          }
+        } else {
+          selected = selectForRule(key, remaining, model, settings, slots, pickOptions);
+        }
+        if (!selected.length) break;
+        emitProgress(onProgress, { stage: 'select', round: calls, candidates: selected.length, target, remaining: slots });
+        emitProgress(onProgress, { stage: 'resolve', round: calls, candidates: selected.length, matched: items.length, target });
+        const resolved = await resolveDiscoveryViews(selected, {
+          provider, model, rule, ruleKey: key, playlistId, signal, history, accumulator, searchMemo,
+          limit: slots,
+          onAttempt(view) { (view.baseView || view).used = true; selectedTotal++; state.candidates = selectedTotal; },
+          onMatch(item) { items.push(item); },
+        });
+        unavailable += resolved.unavailable;
+        for (const [reason, count] of resolved.rejections) rejections.set(reason, (rejections.get(reason) || 0) + count);
+        emitProgress(onProgress, { stage: 'resolve', round: calls, candidates: selected.length, matched: items.length, target });
       }
     }
-    const poolMultiplier = Math.max(1, Number(settings.pool?.collectMultiplier) || 2);
-    const maxPoolCandidates = Math.max(1, Number(settings.pool?.maxCandidates) || 120);
-    const poolGoal = Math.max(target, Math.min(target * poolMultiplier, maxPoolCandidates));
 
-    emitProgress(onProgress, {
-      stage: 'pool', call: 0, candidates: 0, target, local: localViews.length,
-    });
-
-    let poolData = { candidates: [], errors: [], calls: 0, seedIds: [] };
-    if (seedSets.length && !(mix && preferences.mixNovelty === 0 &&
-        selectMixDay(familiar, [], model, settings, preferences, { limit: target }).views.length >= target)) {
-      poolData = await collectPool({
-        discovery,
-        seedSets,
-        rule,
-        model,
-        config: settings,
-        signal,
-        state,
-        target,
-        poolGoal,
-        estimateSelected: (candidates) => {
-          const candidateViews = [...familiar, ...buildCandidateViews(candidates, model, graph)];
-          if (mix) {
-            return selectMixDay(candidateViews, localViews, model, settings, preferences, {
-              limit: poolGoal,
-            }).views.length;
-          }
-          return selectForRule(key, candidateViews, model, settings, poolGoal).length;
-        },
-      });
-    } else if (!seedSets.length) {
-      pushError(state, 'no-seeds');
+    async function fetchBatch(request) {
+      if (calls >= maxCalls || seen.size + familiarExamined >= maxCandidates || items.length >= target) return;
+      const signature = request.tags
+        ? request.tags.slice().sort().join('|') + ':' + request.popularity.join('-')
+        : request.seeds.slice().sort().join('|') + ':' + request.mode;
+      if (requested.has(signature) || (!request.tags && request.seeds.every(seed => queried.has(seed + ':' + request.mode)))) return;
+      requested.add(signature);
+      calls++;
+      const count = Math.min(discoveryCount(settings), maxCandidates - familiarExamined - seen.size);
+      let report;
+      try {
+        report = discovery.playlistBatch
+          ? await discovery.playlistBatch(request, { count, seen, queried, signal, tasteProfile: model.profile })
+          : await requestDiscovery(discovery, request.seeds, request.mode, model, settings, signal, lookupCache);
+      } catch (error) {
+        checkAbort(signal);
+        pushError(state, 'discovery:' + errorCode(error));
+        return;
+      }
+      for (const error of report.errors || report.notices || []) pushError(state, error);
+      if (!discovery.playlistBatch) for (const candidate of report.candidates.slice(0, count)) seen.add(normKey(candidate.id));
+      const fresh = collectNewCandidates([], report.candidates.slice(0, count), identities, count);
+      const batch = buildCandidateViews(fresh, model, graph);
+      addViews(batch);
+      await addArtistEvidence(batch);
+      emitProgress(onProgress, { stage: 'pool', call: calls, candidates: seen.size, matched: items.length, target });
+      await fill();
     }
 
-    const poolViews = markCrossOverlap(
-      markHistory([...familiar, ...buildCandidateViews(poolData.candidates, model, graph)]
-        .filter((view) => !hasAny(history, view.recordingKeys)), history),
-      avoid,
-    );
-    if (artistTags && themeEvidence(key, []) !== null) {
-      const themed = new Map();
-      for (const view of poolViews.filter(view => !view.negative && !themeLevel(key, view)).sort(byScore)) {
-        const artist = view.candidate?.recording?.artists?.[0]?.id ||
-          view.artistRefs.find(ref => /^[0-9a-f-]{36}$/i.test(ref.id || ''))?.id;
+    async function addArtistEvidence(batch) {
+      if (!tagGroups || !artistTags) return;
+      for (const view of batch.filter(view => !view.negative && !themeLevel(key, view)).sort(byScore)) {
+        const artist = view.candidate?.recording?.artists?.[0]?.id || view.artistRefs[0]?.id;
         if (!/^[0-9a-f-]{36}$/i.test(artist || '')) continue;
-        if (!themed.has(artist)) {
-          if (themed.size >= 8) continue;
-          checkAbort(signal);
+        if (!themeArtists.has(artist)) {
+          if (themeArtists.size >= 12) continue;
           try {
             const tags = await artistTags(artist, signal);
-            themed.set(artist, themeEvidence(key, tags.map(name => ({ key: lower(name) }))));
+            themeArtists.set(artist, themeEvidence(key, tags.map(name => ({ key: lower(name) }))));
           } catch (error) {
             checkAbort(signal);
+            themeArtists.set(artist, false);
             if (error.code === 'rate-limited') break;
-            themed.set(artist, false);
           }
         }
-        view.artistTheme = themed.get(artist);
+        view.artistTheme = themeArtists.get(artist);
       }
     }
-    const accumulator = {
-      recordings: new Set(),
-      providers: new Set(),
-      artistCounts: new Map(),
-    };
-    // Decide the relaxation policy once for the whole run. If the strict pool
-    // was already sufficient, shortfall rounds may not degrade into relaxed
-    // familiar/history material just to reach the count.
-    const policyViews = avoidFirst(uniqueByRecording(
-      poolViews.filter((view) => !view.negative),
-    ));
-    const allowRelaxed = (key === 'new_horizons' || key === 'weekly_discoveries')
-      ? strictViewsFor(key, policyViews, model).length < (Number(rule.relaxBelow) || 0)
-      : true;
-    const maxRounds = Math.max(1, Number(settings.pool?.maxSelectionRounds) || 4);
-    const share = preferences.mixNovelty / 100;
-    const desiredTotalUnfamiliar = Math.round(target * share);
-    const desiredTotalFamiliar = target - desiredTotalUnfamiliar;
-    const items = [];
-    const rejections = new Map();
-    let unavailableTotal = 0;
-    let selectedTotal = 0;
-    let rounds = 0;
+    const lookupCache = { identify: new Map() };
 
-    // Resolution is lossy: many real candidates have no playable match. Keep
-    // selecting unused views and resolving them until the target is reached or
-    // the bounded pool/round budget is exhausted. Every round inherits the
-    // artist cap and recording/provider dedupe of the items already produced.
-    while (rounds < maxRounds && items.length < target) {
-      checkAbort(signal);
-      const remainingDiscovery = poolViews.filter((view) => !view.used);
-      if (!remainingDiscovery.length) break;
-      const remainingSlots = target - items.length;
-
-      // Overscan later rounds by the observed resolution yield so a 20-30%
-      // match rate can still reach the target within the bounded pool. The
-      // resolver stops as soon as the remaining slots are filled.
-      let batchLimit = remainingSlots;
-      if (selectedTotal > 0 && items.length > 0) {
-        const yieldRate = items.length / selectedTotal;
-        batchLimit = Math.ceil(remainingSlots / Math.max(0.05, yieldRate));
-      }
-      batchLimit = Math.max(1, Math.min(
-        batchLimit,
-        remainingDiscovery.length,
-      ));
-      const overscan = batchLimit / Math.max(1, remainingSlots);
-
-      let selected;
-      if (mix) {
-        const current = summarizeItemNovelty(items, preferences);
-        const currentUnfamiliar = current.unfamiliar;
-        const currentFamiliar = current.total - currentUnfamiliar;
-        const desired = {
-          unfamiliar: Math.max(0, Math.min(
-            batchLimit,
-            Math.ceil(Math.max(0, desiredTotalUnfamiliar - currentUnfamiliar) * overscan),
-          )),
-          familiar: Math.max(0, Math.min(
-            batchLimit,
-            Math.ceil(Math.max(0, desiredTotalFamiliar - currentFamiliar) * overscan),
-          )),
-        };
-        selected = selectMixDay(remainingDiscovery, [], model, settings, preferences, {
-          limit: batchLimit,
-          desired,
-          artistCounts: accumulator.artistCounts,
-          allowEmptySideFallback: items.length === 0,
-        }).views;
-      } else {
-        selected = selectForRule(key, remainingDiscovery, model, settings, batchLimit, {
-          artistCounts: accumulator.artistCounts,
-          allowRelaxed,
-        });
+    try {
+      if (mix || tagGroups) {
+        const familiarLimit = Math.min(tagGroups ? 45 : 120, Math.floor(maxCandidates / 2));
+        const collection = await familiarTracks([...model.streaming.signals.values()], { signal, history, salt, limit: familiarLimit });
+        for (const id of collection.favoriteIds || []) {
+          if (!model.streaming.signals.has(id)) model.streaming.signals.set(id, { weight: 3.4 });
+        }
+        const tracks = (Array.isArray(collection) ? collection : collection.tracks).slice(0, familiarLimit);
+        familiarExamined = tracks.length;
+        const familiar = [];
+        for (const track of tracks) {
+          const item = provider.resolveCurrentTrack?.({ ...track, source: 'zvuk' });
+          if (!item || !isStreamingItem(item)) continue;
+          const prior = model.streaming.signals.get(item.providerTrackId);
+          const recordingId = item.recordingId ?? prior?.recordingId;
+          if (history.has('zvuk:' + item.providerTrackId) || history.has(String(recordingId))) continue;
+          const recording = model.index.recordingsById.get(entityKey(recordingId));
+          const candidate = { id: recording?.mbid || 'zvuk:' + item.providerTrackId, recordingId,
+            artist: track.artist, artists: (track.artists || []).map(a => ({ name: a.title })), source: SOURCE.TASTE };
+          const view = createCandidateView(candidate, familiar.length, model, graph);
+          view.familiarRecording = true;
+          view.affinity += familiarWeight(prior || { weight: 3 }, model.nowMs) +
+            variation(item.providerTrackId, salt) * 1.3 +
+            (recordingId == null ? model.streaming.outcomes.get(item.providerTrackId) || 0 : 0);
+          view.familiarItem = item;
+          if (!prior) model.streaming.signals.set(item.providerTrackId, { weight: 4 });
+          familiar.push(view);
+        }
+        addViews(familiar);
+        if (mix) await fill();
       }
 
-      selected = selected.filter((view) => !view.used);
-      if (!selected.length) break;
-      for (const view of selected) view.used = true;
-
-      emitProgress(onProgress, {
-        stage: 'select',
-        round: rounds + 1,
-        target,
-        candidates: selected.length,
-        remaining: remainingSlots,
-        pool: poolData.candidates.length,
-        novelty: mix ? summarizeNovelty(selected, preferences) : null,
-      });
-      emitProgress(onProgress, {
-        stage: 'resolve',
-        round: rounds + 1,
-        candidates: selected.length,
-        matched: items.length,
-      });
-
-      state.candidates = selectedTotal + selected.length;
-      const resolved = await resolveDiscoveryViews(selected, {
-        provider, model, rule, ruleKey: key, playlistId, signal, history, accumulator,
-        limit: remainingSlots,
-      });
-      selectedTotal += Number.isFinite(resolved.attempted) ? resolved.attempted : selected.length;
-      state.candidates = selectedTotal;
-      unavailableTotal += resolved.unavailable;
-      for (const [reason, count] of resolved.rejections || new Map()) {
-        rejections.set(reason, (rejections.get(reason) || 0) + count);
+      if (tagGroups && discovery.playlistBatch) {
+        for (const tags of tagGroups) {
+          if (items.length >= target) break;
+          await fetchBatch({ tags, popularity: [65, 100], mode: rule.mode });
+        }
+        if (items.length < target && calls < maxCalls) {
+          const thematicIds = new Set();
+          const addThemeArtist = artist => {
+            if (artist?.mbid && !artistIsNegative(model, artistKeysOf(artist))) thematicIds.add(artist.mbid);
+          };
+          for (const id of [...model.preferredArtists, ...model.index.artistsById.values()]) {
+            const tags = model.artistTags.get(normKey(id.id)) || [];
+            if (themeEvidence(key, tags.map(tag => ({ key: lower(tag.name) })))) addThemeArtist(id);
+          }
+          for (const view of views.filter(view => themeLevel(key, view) > 0 && !view.negative).sort(byScore)) {
+            addThemeArtist({ mbid: view.artistRefs[0]?.id, name: view.artistRefs[0]?.name });
+          }
+          if (thematicIds.size < 8 && discovery.themeArtists) {
+            for (const tags of tagGroups.slice(0, 2)) {
+              try {
+                const found = await discovery.themeArtists(tags, signal);
+                for (const artist of found) addThemeArtist({ mbid: artist.id, name: artist.name });
+              } catch (error) {
+                checkAbort(signal);
+                pushError(state, 'theme-artists:' + errorCode(error));
+              }
+              if (thematicIds.size >= 8) break;
+            }
+          }
+          const themed = [...thematicIds].slice(0, 24);
+          for (let pos = 0; pos < themed.length && calls < maxCalls - 2 && items.length < target; pos += 4) {
+            await fetchBatch({ seeds: themed.slice(pos, pos + 4), mode: modes[(pos / 4) % modes.length], thematic: true });
+          }
+        }
+        for (const tags of tagGroups) {
+          if (items.length >= target || calls >= maxCalls) break;
+          await fetchBatch({ tags, popularity: [0, 65], mode: rule.mode });
+        }
       }
-      if (resolved.items.length) items.push(...resolved.items);
-      rounds++;
-      emitProgress(onProgress, {
-        stage: 'resolve',
-        round: rounds,
-        candidates: selected.length,
-        matched: items.length,
-        unavailable: resolved.unavailable,
-      });
+      // Rotate seed groups and modes independently so a duplicate or empty
+      // response never prevents trying an untried combination.
+      for (let offset = 0; offset < modes.length && calls < maxCalls && items.length < target; offset++) {
+        for (const [index, group] of seeds.entries()) {
+          if (items.length >= target || calls >= maxCalls || seen.size + familiarExamined >= maxCandidates) break;
+          await fetchBatch({ seeds: group, mode: modes[(index + offset) % modes.length], thematic: Boolean(tagGroups) });
+        }
+      }
+      if (!seeds.length && !calls && !items.length) pushError(state, 'no-seeds');
+
+      // Preserve the existing strict rules for novelty/history. Relax only
+      // after looking for additional candidates, and only below the same floor.
+      if (items.length < target) await fill({ overlap: true });
+      const strict = ['new_horizons', 'weekly_discoveries'].includes(key);
+      if (!mix && items.length < target && strict &&
+          strictViewsFor(key, views.filter(view => !view.negative), model).length < rule.relaxBelow) {
+        await fill({ relaxed: true, overlap: true });
+      }
+      if (mix && items.length < target &&
+          (preferences.mixNovelty > 0 && preferences.mixNovelty < 100 || items.length === 0)) {
+        await fill({ fallback: true, overlap: true });
+      }
+    } catch (error) {
+      checkAbort(userSignal);
+      if (!deadline.aborted) throw error;
+      pushError(state, 'generation-budget-time');
     }
 
-    if (unavailableTotal) pushError(state, 'unavailable:' + unavailableTotal);
+    if (unavailable) pushError(state, 'unavailable:' + unavailable);
     for (const error of rejectionErrors(rejections)) pushError(state, error);
-
-    const novelty = mix ? summarizeItemNovelty(items, preferences) : null;
-    const resultPool = { calls: poolData.calls, candidates: poolData.candidates.length };
-
-    if (items.length) {
-      return {
-        items,
-        candidates: selectedTotal,
-        novelty,
-        target,
-        pool: resultPool,
-        rejections: Object.fromEntries(rejections),
-        error: null,
-      };
-    }
-
-    if (selectedTotal) pushError(state, 'no-playable-candidates');
-
-    // There is deliberately no local fallback: a thin streaming catalog yields
-    // an honestly shorter playlist (or no new version), never local files.
-    if (!seedSets.length) pushError(state, 'no-seeds');
     return {
-      items: [],
-      candidates: state.candidates,
-      novelty,
+      items: mix ? sequenceMix(items, tail) : items,
+      candidates: selectedTotal,
+      novelty: mix ? summarizeItemNovelty(items, preferences) : null,
       target,
-      pool: resultPool,
+      pool: { calls, candidates: seen.size },
       rejections: Object.fromEntries(rejections),
-      error: seedSets.length ? 'no-candidates' : 'no-seeds',
+      error: items.length ? null : 'no-playable-candidates',
     };
   }
 
@@ -2663,14 +2601,15 @@ function createPlaylistEngine({
 
   return {
     generate,
-    async mix({ novelty, refill, excluded, signal }) {
+    async mix({ novelty, refill, excluded, signal, tail }) {
       const state = { errors: [], maxErrors: 20 };
       const model = buildModel(await safeSnapshot(state), await safeProfile(), nowMsOf(now));
       Object.assign(model, { limits: settings.limits, pool: settings.pool, seeds: settings.seeds, novelty: settings.novelty });
       const preferences = normalizePreferences({ mixNovelty: novelty });
       const mixHistory = new Set([...model.streaming.recent, ...excluded.map((id) => 'zvuk:' + id)]);
       return generateItems({ key: 'mix_day', rule: settings.rules.mix_day, model, signal, state,
-        preferences, avoid: new Set(), target: refill ? 10 : 18, mixHistory });
+        preferences, avoid: new Set(), target: refill ? 10 : 18, mixHistory, tail,
+        budget: refill ? { calls: 4, candidates: 120, ms: 90_000 } : { calls: 6, candidates: 180, ms: 120_000 } });
     },
     updateNow(idOrKey, options = {}) {
       return generate(idOrKey, { ...options, reason: text(options.reason) || 'manual' });

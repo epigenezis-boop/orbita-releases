@@ -54,7 +54,9 @@ class ReadOnlyProvider {
 
   get(route, params, { signal, token, cache = true } = {}) {
     const url = new URL(this.base + route);
-    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+    for (const [key, value] of Object.entries(params)) {
+      for (const item of Array.isArray(value) ? value : [value]) url.searchParams.append(key, item);
+    }
     const job = this.tail.then(async () => {
       signal?.throwIfAborted();
       const hit = this.cache.get(url.href);
@@ -157,6 +159,10 @@ function createProviders(fetch, options = {}) {
       artistById(id, signal) {
         return music.get('/artist/' + id, { fmt: 'json' }, { signal });
       },
+      artistsByTags(tags, signal) {
+        const query = tags.filter(tag => /^[a-z0-9 -]+$/.test(tag)).map(tag => 'tag:"' + tag + '"').join(' OR ');
+        return music.get('/artist', { query, fmt: 'json', limit: '24' }, { signal });
+      },
       artistTags(id, signal) {
         return music.get('/artist/' + id, { fmt: 'json', inc: 'genres+tags' }, { signal });
       },
@@ -192,6 +198,11 @@ function createProviders(fetch, options = {}) {
       },
     },
     listen: {
+      tagRadio(tags, popularity, count, signal) {
+        return listen.get('/lb-radio/tags', {
+          tag: tags, operator: 'OR', pop_begin: String(popularity[0]), pop_end: String(popularity[1]), count: String(count),
+        }, { signal });
+      },
       radio(id, mode, token, signal) {
         return listen.get('/lb-radio/artist/' + id, {
           mode, max_similar_artists: '12', max_recordings_per_artist: '3', pop_begin: '0', pop_end: '100',

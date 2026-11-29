@@ -237,7 +237,10 @@ function createPlaylistService({ store, engine, provider, scheduler, log = () =>
         job.signal.throwIfAborted();
         const value = await engine.mix({ ...options, signal: job.signal });
         job.signal.throwIfAborted();
-        return { tracks: value.items.map(({ track }) => track), novelty: value.novelty };
+        return {
+          tracks: value.items.map(({ track }) => track), novelty: value.novelty,
+          familiarIds: value.items.filter(item => item.reason?.codes?.includes('novelty-familiar')).map(item => item.track.id),
+        };
       }).finally(() => { if (mixRun === job) mixRun = null; });
     },
     cancelMix() {

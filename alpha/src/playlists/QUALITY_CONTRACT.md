@@ -30,12 +30,12 @@ service). Payload may include `candidates`, `matched`, `target`.
 `generate(idOrKey, { reason, signal, preferences, onProgress })`:
 
 1. Compute `preferences` with defaults `{mixNovelty:50,minItems:10}` when absent.
-2. Adaptive pool: repeat `discovery.recommend(seeds, mode, 30, {taste})` up to
-   `config.pool.maxCalls` (suggest 4) with diversified seeds/modes until the
-   playable/selected pool reaches the target or the budget is exhausted.
-   Deduplicate candidates. No loops, no unbounded requests.
+2. Resolve batches before requesting the next one. Stop at the playable target,
+   the 300-candidate or 10-batch limit, or a five-minute deadline. The endless
+   mix uses shorter budgets. Vary artist groups, Radio modes and thematic tags.
+   Deduplicate before metadata lookup and keep temporary failures distinct.
 3. Targets: `mix_day` 50, `around_favorite` 30, `new_horizons` 30,
-   `weekly_discoveries` 30. Targets are goals, not licence to add random music.
+   `weekly_discoveries` 30. Each of the three thematic playlists also targets 30.
 4. Minimum: if a previous version exists and the new playable count is below
    `max(minItems, ceil(previousPlayableCount * 0.5))`, do NOT commit; keep the
    previous version and return `{ result:'failed', errors:[...,'below-minimum'] }`.

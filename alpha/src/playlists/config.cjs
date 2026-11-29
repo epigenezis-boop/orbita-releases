@@ -56,17 +56,12 @@ const TARGETS = Object.freeze({
 // The budget is hard: at most `maxCalls` requests and `maxCandidates` unique
 // candidates for one bounded generation run.
 const POOL = Object.freeze({
-  maxCalls: 4,
+  maxCalls: 10,
+  maxMs: 5 * 60_000,
   candidateCount: RECOMMEND_COUNT,
-  maxCandidates: RECOMMEND_COUNT * 4,
+  maxCandidates: RECOMMEND_COUNT * 10,
   seedsPerCall: 4,
   modes: Object.freeze(['easy', 'medium', 'hard']),
-  // Real catalogs reject a large share of Discovery candidates. Collect enough
-  // candidates for roughly four times the target (hard-capped by maxCandidates)
-  // so shortfall rounds have material, and let resolution retry unused views in
-  // a hard-bounded number of rounds.
-  collectMultiplier: 4,
-  maxSelectionRounds: 4,
 });
 
 // Exactly one novelty code is appended to every mix_day item. `mixLocalShare`

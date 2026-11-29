@@ -36,7 +36,7 @@ function resolveArtists(result, query) {
   return exact.length ? exact : all.slice(0, 8);
 }
 
-function radioCandidates(responses, seeds, count) {
+function radioCandidates(responses, seeds, count, { exclude, includeSeeds = false } = {}) {
   const bySeed = new Set(seeds);
   const unique = new Map();
   const byArtist = new Map();
@@ -50,11 +50,11 @@ function radioCandidates(responses, seeds, count) {
     artistOrderBySeed.set(seed, artistOrder);
     for (const [rawArtist, recordings] of Object.entries(data)) {
       const artistId = mbid(rawArtist);
-      if (!artistId || bySeed.has(artistId) || !Array.isArray(recordings)) continue;
+      if (!artistId || (!includeSeeds && bySeed.has(artistId)) || !Array.isArray(recordings)) continue;
       artistOrder.push(artistId);
       for (const item of recordings) {
         const id = mbid(item?.recording_mbid);
-        if (!id) continue;
+        if (!id || exclude?.has(id)) continue;
         if (unique.has(id)) {
           const provenance = unique.get(id).seedArtistIds;
           if (!provenance.includes(seed)) provenance.push(seed);

@@ -163,9 +163,11 @@ version. Never replace a good version with an empty one.
   discoveries 30. The minimum acceptable playable size is `preferences.minItems`
   (default 10). A new version below `max(minItems, 50% of the previous playable
   count)` never replaces a good previous version; the first run may be partial.
-- Candidate pool: one recommendation set of 30 is no longer the limit. Up to
-  four bounded `recommend()` calls with diversified seeds/modes feed a shared,
-  deduplicated pool before selection. No unbounded search.
+- Adaptive generation filters and resolves each batch before requesting another.
+  A run stops at the playable target, at most 300 unique candidates, 10 batch
+  requests, or five minutes. The endless mix uses smaller budgets and only
+  sequences tracks accepted by the matcher. Empty batches do not end the run
+  while a distinct request remains.
 - Mix day: prefer positive artists/genres, include some recent and some new
   material, at most 2 tracks per artist, no negative artists/recordings. All
   familiar and unfamiliar material comes from the streaming catalog.
@@ -176,7 +178,7 @@ version. Never replace a good version with an empty one.
   ratio is unreachable, the honest mix is kept; the UI shows the actual ratio.
   Other playlists keep their own novelty rules.
 - Cross-playlist diversity: current versions of the other system playlists are
-  considered so all four do not become one list in a different order.
+  considered. Shared recordings are considered after distinct alternatives.
 - Around favourite: seed from positive artists; exclude exact explicitly liked
   recordings; do not become a copy of the favourites list.
 - New horizons: exclude familiar artists, recently played recordings and negative

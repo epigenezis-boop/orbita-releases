@@ -506,7 +506,7 @@ function createPlaylistProvider({
   // Bounded fallback: exact, normalized and album-qualified variants. Stops at
   // the first matcher-confirmed playable result, so a strong exact query still
   // costs exactly one request. Review/ambiguous options are never picked.
-  async function searchWithVariants(recording, signal) {
+  async function searchWithVariants(recording, signal, searchMemo) {
     throwIfAborted(signal);
     if (typeof searchZvuk !== 'function' || !recording || typeof recording !== 'object') {
       return { match: null, rejection: null };
@@ -527,7 +527,9 @@ function createPlaylistProvider({
 
     for (const query of queries) {
       throwIfAborted(signal);
-      let results = cachedSearch(scope, query);
+      const memoKey = scope + ':' + query.toLowerCase();
+      if (searchMemo?.get(memoKey) === 'network') { network = true; break; }
+      let results = searchMemo?.get(memoKey) || cachedSearch(scope, query);
       if (!results) {
         try {
           results = await schedule(async () => {
@@ -540,12 +542,14 @@ function createPlaylistProvider({
           // Cancellation propagates; a catalog failure is a classified network
           // rejection and must not look like "not in catalog".
           if (signal?.aborted) throwIfAborted(signal);
+          searchMemo?.set(memoKey, 'network');
           network = true;
           break;
         }
         if (!signal?.aborted) storeSearch(scope, query, results);
       }
       throwIfAborted(signal);
+      if (Array.isArray(results)) searchMemo?.set(memoKey, results);
       if (!Array.isArray(results) || !results.length) continue;
 
       collected.push(...results);
@@ -617,7 +621,7 @@ function createPlaylistProvider({
       try {
         const rows = await schedule(async () => {
           throwIfAborted(signal);
-          const value = await tracksZvuk(missing);
+          const value = await tracksZvuk(missing, signal);
           throwIfAborted(signal);
           return Array.isArray(value) ? value : [];
         }, signal);
@@ -719,8 +723,11 @@ function createPlaylistProvider({
 
     // 2. Unresolved catalog answers get a bounded variant search.
     if (!match || !FINAL_MATCH.has(match.status)) {
-      if (!isConnected() || !candidate.recording) return null;
-      const outcome = await searchWithVariants(candidate.recording, signal);
+      if (!isConnected() || !candidate.recording) {
+        rememberRejection(recordingMbid, !candidate.recording ? 'insufficient-metadata' : 'network');
+        return null;
+      }
+      const outcome = await searchWithVariants(candidate.recording, signal, options.searchMemo);
       throwIfAborted(signal);
       if (!outcome.match) {
         rememberRejection(recordingMbid, outcome.rejection);

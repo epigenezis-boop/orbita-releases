@@ -177,6 +177,73 @@ class Discovery {
     });
   }
 
+  async themeArtists(tags, signal) {
+    const data = await this.providers.music.artistsByTags(tags, signal);
+    const wanted = new Set(tags);
+    return (Array.isArray(data?.artists) ? data.artists : []).filter(row =>
+      row.tags?.some?.(tag => wanted.has(text(tag.name).toLowerCase()) && tag.count > 0)).map(artist).filter(Boolean);
+  }
+
+  // The Playlist Engine owns the run and performs catalog resolution only after filtering.
+  async playlistBatch(request, { count, seen, queried, signal, tasteProfile }) {
+    const notices = [];
+    let candidates;
+    const seedIds = (request.seeds || []).map(mbid).filter(Boolean);
+    if (request.tags) {
+      const tags = [...request.tags].sort();
+      const data = await this.providers.listen.tagRadio(tags, request.popularity, 30, signal);
+      if (data !== null && !Array.isArray(data)) throw new DiscoveryError('invalid-response', 'listenbrainz');
+      candidates = (data || []).flatMap(row => {
+        const id = mbid(row?.recording_mbid);
+        const tagSource = ['artist', 'release-group', 'recording'].includes(row?.source) ? row.source : null;
+        if (!id || !tagSource || seen.has(id)) return [];
+        return [{ id, seedArtistIds: [], thematicSource: tagSource }];
+      });
+    } else {
+      const responses = [];
+      for (const seed of seedIds) {
+        const signature = seed + ':' + request.mode;
+        if (queried.has(signature)) continue;
+        queried.add(signature);
+        try { responses.push({ seed, data: await this.radio(seed, request.mode, signal) }); }
+        catch (error) {
+          signal.throwIfAborted();
+          notices.push(error instanceof DiscoveryError ? error.message : 'listenbrainz:network');
+          if (error.code === 'rate-limited') break;
+        }
+      }
+      candidates = radioCandidates(responses, seedIds, count, { exclude: seen, includeSeeds: request.thematic });
+    }
+    const rows = [];
+    let consecutiveFailures = 0;
+    for (const candidate of candidates) {
+      signal.throwIfAborted();
+      if (seen.has(candidate.id)) continue;
+      if (rows.length >= count || consecutiveFailures >= 2) break;
+      seen.add(candidate.id);
+      let metadata = null;
+      try {
+        metadata = recording(await this.providers.music.recording(candidate.id, signal), candidate);
+        consecutiveFailures = 0;
+      } catch (error) {
+        signal.throwIfAborted();
+        notices.push(error instanceof DiscoveryError ? error.message : 'musicbrainz:network');
+        consecutiveFailures += error.code === 'rate-limited' ? 2 : 1;
+      }
+      if (metadata?.id && metadata.id !== candidate.id) {
+        if (seen.has(metadata.id)) continue;
+        seen.add(metadata.id);
+      }
+      rows.push({ ...candidate, artistId: metadata?.artists[0]?.id || candidate.artistId,
+        artistName: metadata?.artists[0]?.name || candidate.artistName, recording: metadata });
+    }
+    const ranked = this.taste && tasteProfile?.sufficient
+      ? this.taste.rank(rows, tasteProfile).candidates : rows;
+    const result = { candidates: ranked, seedIds, mode: request.mode, notices: [...new Set(notices)] };
+    try { this.graph?.recordReport(result); } catch { /* optional graph */ }
+    return result;
+  }
+
   async radio(seed, mode, signal) {
     try {
       return await this.providers.listen.radio(seed, mode, null, signal);

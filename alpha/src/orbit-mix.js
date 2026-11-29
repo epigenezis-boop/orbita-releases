@@ -39,7 +39,11 @@ const OrbitMix = (() => {
     if (run.exhausted) return Promise.resolve();
     run.pending = (async () => {
       try {
-        const batch = await call('orbit-mix-generate', Number(range.value), refill, [...run.seen].slice(-300));
+        const tail = refill ? queue.slice(-2).map(track => ({
+          artist: track.artists?.[0]?.title || track.artist, albumId: track.albumId,
+          album: track.album, familiar: run.familiar.get(track.id),
+        })) : [];
+        const batch = await call('orbit-mix-generate', Number(range.value), refill, [...run.seen].slice(-300), tail);
         if (current !== run || (refill && run.queue !== queue)) return;
         const tracks = uniqueTracks(batch.tracks || []).filter(track => track.source === 'zvuk' && !run.seen.has(track.id));
         if (!tracks.length) {
@@ -48,7 +52,11 @@ const OrbitMix = (() => {
           message = () => pair('Больше подходящих треков нет.', 'No more suitable tracks.') + (run.total ? ' ' + ratio(run) : '');
           return;
         }
-        for (const track of tracks) run.seen.add(track.id);
+        const familiar = new Set(batch.familiarIds || []);
+        for (const track of tracks) {
+          run.seen.add(track.id);
+          run.familiar.set(track.id, familiar.has(track.id));
+        }
         if (refill) {
           queue.push(...tracks);
         } else {
@@ -58,7 +66,7 @@ const OrbitMix = (() => {
           index = -1;
         }
         run.total += tracks.length;
-        run.unfamiliar += batch.novelty?.unfamiliar || 0;
+        run.unfamiliar += tracks.filter(track => !familiar.has(track.id)).length;
         message = () => ratio(run);
         updateQueue();
         if (!refill) void playAt(0);
@@ -83,7 +91,7 @@ window.OrbitMix = OrbitMix;
       return;
     }
     stopWave();
-    const run = { seen: new Set(), total: 0, unfamiliar: 0, pending: null, exhausted: false, queue: null };
+    const run = { seen: new Set(), familiar: new Map(), total: 0, unfamiliar: 0, pending: null, exhausted: false, queue: null };
     current = run;
     message = () => pair('Собираю микс…', 'Building the mix…');
     paint();

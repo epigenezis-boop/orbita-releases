@@ -16,9 +16,9 @@ npm.cmd run test:audio
 $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 npm.cmd run package:win
 Pop-Location
-./tools/verify-manifest.ps1 -Path alpha/dist/Orbita-Alpha-Setup-2.0.0-alpha.6-x64.exe
+./tools/verify-manifest.ps1 -Path alpha/dist/Orbita-Alpha-Setup-2.0.0-alpha.6.1-x64.exe
 ./tools/verify-manifest.ps1 -Path 'alpha/dist/win-unpacked/Orbita Alpha.exe'
-Get-FileHash -Algorithm SHA256 alpha/dist/Orbita-Alpha-Setup-2.0.0-alpha.6-x64.exe
+Get-FileHash -Algorithm SHA256 alpha/dist/Orbita-Alpha-Setup-2.0.0-alpha.6.1-x64.exe
 ```
 
 `npm test` выполняет независимую сверку уровня громкости, если в `PATH` есть FFmpeg с фильтром `ebur128`. Для запуска исходников используй `npm.cmd start` из `alpha/`. Установленная Alpha и режим разработки используют `%APPDATA%\orbita-player-alpha`.
@@ -77,7 +77,7 @@ Alpha.4.1 усиливает качество подборок: целевые �
 
 Диагностика альбомов доступна только в настройках, в разделе «Музыкальная база»: состояние полок, текущие версии, последние запуски, причины отказов, счётчики полных, частичных и неподтверждённых изданий, избранного, сессий и сопоставлений. Токены, cookies, URL потоков, абсолютные пути и сырые строки SQLite в отчёт не попадают. Ограничения Alpha.5: обогащаются не более двух изданий на группу, ручного исправления сопоставлений в интерфейсе пока нет, «полное» издание означает совпадение треков, а не проверенный поток, пользовательских альбомных полок, закреплений и ручного порядка нет, а сам раздел реализован только в Classic. Контракт модуля, схема v5 и все веса описаны в `src/albums/README.md` и `src/albums/config.cjs`.
 
-Сборка и упаковка не меняются: при версии `2.0.0-alpha.6` в `alpha/package.json` установщик по существующему шаблону называется `Orbita-Alpha-Setup-2.0.0-alpha.6-x64.exe`. `package:win` по-прежнему собирает артефакт без публикации.
+Сборка и упаковка не меняются: при версии `2.0.0-alpha.6.1` в `alpha/package.json` установщик по существующему шаблону называется `Orbita-Alpha-Setup-2.0.0-alpha.6.1-x64.exe`. `package:win` по-прежнему собирает артефакт без публикации.
 
 
 ## Streaming-only recommendations (Alpha.5.1)

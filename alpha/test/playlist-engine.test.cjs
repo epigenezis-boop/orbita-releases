@@ -1187,12 +1187,11 @@ test('config exposes targets, candidate pool and request budget', () => {
   for (const key of Object.keys(CONFIG.targets)) {
     assert.equal(CONFIG.rules[key].target, CONFIG.targets[key]);
   }
-  assert.equal(CONFIG.pool.maxCalls, 4);
+  assert.equal(CONFIG.pool.maxCalls, 10);
   assert.equal(CONFIG.pool.candidateCount, 30);
-  assert.equal(CONFIG.pool.maxCandidates, 120);
+  assert.equal(CONFIG.pool.maxCandidates, 300);
   assert.equal(CONFIG.pool.seedsPerCall, 4);
-  assert.equal(CONFIG.pool.collectMultiplier, 4);
-  assert.equal(CONFIG.pool.maxSelectionRounds, 4);
+  assert.equal(CONFIG.pool.maxMs, 5 * 60_000);
   assert.deepEqual(CONFIG.pool.modes.slice().sort(), ['easy', 'hard', 'medium']);
   assert.equal(CONFIG.limits.maxCandidates, 30, 'one Discovery response stays at 30');
   assert.deepEqual(CONFIG.novelty.codes, [
@@ -1229,15 +1228,14 @@ test('adaptive pool reaches the mix_day target with diversified calls and seeds'
   assert.equal(result.result, 'updated');
   assert.equal(result.target, 50);
   assert.equal(result.matched, 50);
-  assert.equal(result.pool.calls, 3);
+  assert.equal(result.pool.calls, 2);
   assert.equal(result.pool.candidates, 60);
-  assert.equal(discovery.calls.recommend.length, 3,
-    'bounded collection stops when the fixture has no more candidates');
+  assert.equal(discovery.calls.recommend.length, 2,
+    'stop acquiring batches as soon as the playable target is reached');
   assert.equal(discovery.calls.recommend[0].count, 30);
   assert.equal(discovery.calls.recommend[1].count, 30);
   assert.equal(discovery.calls.recommend[0].mode, 'easy');
   assert.equal(discovery.calls.recommend[1].mode, 'medium');
-  assert.equal(discovery.calls.recommend[2].mode, 'hard');
   assert.notDeepEqual(
     discovery.calls.recommend[0].seedIds,
     discovery.calls.recommend[1].seedIds,
@@ -1258,7 +1256,7 @@ test('adaptive pool never exceeds the hard request budget', async () => {
     { key: 's6', mbid: 'artist-seed-6', name: 'Seed Six' },
   ];
   const discovery = createDiscovery((seedIds, call) =>
-    distinctCandidates('budget', (call - 1) * 10, 10));
+    distinctCandidates('budget', (call - 1) * 4, 4));
   const store = createStore();
   const engine = makeEngine({
     store,
@@ -1274,8 +1272,8 @@ test('adaptive pool never exceeds the hard request budget', async () => {
 
   const result = await engine.generate('mix_day', { preferences: { mixNovelty: 100, minItems: 1 } });
   assert.equal(result.result, 'updated');
-  assert.equal(discovery.calls.recommend.length, 4, 'budget stops the loop');
-  assert.equal(result.pool.calls, 4);
+  assert.equal(discovery.calls.recommend.length, 10, 'budget stops the loop');
+  assert.equal(result.pool.calls, 10);
   assert.equal(result.pool.candidates, 40);
   assert.ok(result.pool.candidates <= CONFIG.pool.maxCandidates);
   assert.equal(result.matched, 40);
@@ -1667,13 +1665,14 @@ test('provider rejection reasons are aggregated, not repeated per candidate', as
   assert.equal(run.errors.filter((error) => error.startsWith('rejected:')).length, 2);
 });
 
-test('shortfall rounds resolve unused views and reach the target without duplicates', async () => {
+test('empty and lossy batches keep searching without resolving duplicates', async () => {
   const pool = distinctCandidates('shortfall', 0, 60)
     .map((entry, index) => ({ ...entry, recordingId: 5000 + index }));
   const unplayable = new Set(pool.slice(0, 25).map((entry) => entry.id));
   const discovery = createDiscovery((seedIds, call) => {
-    if (call === 1) return pool.slice(0, 30);
-    if (call === 2) return pool.slice(30);
+    if (call === 1) return [];
+    if (call === 2) return pool.slice(0, 30);
+    if (call === 3) return [pool[0], ...pool.slice(30, 59)];
     return [];
   });
   const provider = createProvider({ unplayable });
@@ -1693,7 +1692,7 @@ test('shortfall rounds resolve unused views and reach the target without duplica
   assert.equal(result.target, 30);
   assert.equal(result.matched, 30, 'extra resolve round fills the shortfall');
   assert.equal(result.pool.calls, 3);
-  assert.equal(result.pool.candidates, 60);
+  assert.equal(result.pool.candidates, 59);
   assert.equal(provider.calls.discovery.length, 55,
     'first 30 views plus 25 unused views in the shortfall round');
 
