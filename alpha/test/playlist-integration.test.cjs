@@ -15,7 +15,7 @@ const PREFERENCES = Object.freeze({ mixNovelty: 50, minItems: 1 });
 const DAY = 24 * 60 * 60 * 1000;
 const artists = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
 
-function fixture() {
+function fixture(familiarTracks) {
   const profile = mkdtempSync(path.join(tmpdir(), 'orbita-playlist-integration-'));
   const database = openGraphDatabase(path.join(profile, 'music-graph.sqlite'));
   const store = createPlaylistStore(database, { now: () => NOW });
@@ -60,7 +60,7 @@ function fixture() {
           id: mbid, artistId: artists[i % 2], artistName: i % 2 ? 'Beta' : 'Alpha',
           seedArtistIds: seedIds, listenCount: i,
           recording: { id: mbid, title: 'Track ' + i, artistCredit: i % 2 ? 'Beta' : 'Alpha',
-            artists: [{ id: artists[i % 2], name: i % 2 ? 'Beta' : 'Alpha' }], genres: ['Metal'],
+            artists: [{ id: artists[i % 2], name: i % 2 ? 'Beta' : 'Alpha' }], genres: [['Metal'], ['power metal'], ['ambient'], ['synthwave']][i % 4],
             tags: [], releases: [], releaseGroups: [] },
           match: { status: 'matched', choice: { track: { id: String(1000 + i), title: 'Track ' + i,
             artist: i % 2 ? 'Beta' : 'Alpha', album: 'Album', albumId: '5', duration: 180,
@@ -81,6 +81,9 @@ function fixture() {
         track: { ...candidate.match.choice.track, cover: 'https://cdn.example/cover.jpg', source: 'zvuk' },
       };
     },
+    resolveCurrentTrack(track) {
+      return { provider: 'zvuk', providerTrackId: track.id, availability: 'playable', track };
+    },
     async resolveLocal(track) {
       return { recordingId: null, provider: 'local', providerTrackId: track.id,
         providerParentId: '', confidence: 'local', availability: 'playable',
@@ -90,7 +93,7 @@ function fixture() {
     },
   };
   const engine = createPlaylistEngine({
-    store, taste, graph, discovery, provider,
+    store, taste, graph, discovery, provider, familiarTracks,
     localLibrary: { list: () => [] },
     now: () => NOW,
   });
@@ -101,11 +104,11 @@ function fixture() {
   };
 }
 
-test('four system playlists generate immutable versions and explain sources', async (t) => {
+test('seven system playlists generate immutable versions and explain sources', async (t) => {
   const f = fixture();
   t.after(f.cleanup);
   const before = f.store.list().map((playlist) => playlist.systemKey).sort();
-  assert.deepEqual(before, ['around_favorite', 'mix_day', 'new_horizons', 'weekly_discoveries']);
+  assert.deepEqual(before, ['around_favorite', 'day_energy', 'deep_dive', 'mix_day', 'new_horizons', 'retro_future', 'weekly_discoveries']);
   for (const key of before) {
     const result = await f.engine.generate(key, { reason: 'initial', preferences: PREFERENCES });
     assert.equal(result.result, 'updated', key + ': ' + JSON.stringify(result));
@@ -166,7 +169,7 @@ test('scheduler generates due playlists serially and respects auto toggle', asyn
   });
   await scheduler.check('catch-up');
   const generated = f.store.list().filter((playlist) => playlist.version);
-  assert.equal(generated.length, 4);
+  assert.equal(generated.length, 7);
   const versions = new Map(generated.map((playlist) => [playlist.id, playlist.currentVersion]));
   await scheduler.check('no-repeat');
   for (const playlist of f.store.list()) assert.equal(playlist.currentVersion, versions.get(playlist.id));
@@ -208,4 +211,17 @@ test('failed provider/network keeps the previous version and never creates an em
   assert.equal(after.items.length > 0, true);
   const runs = f.database.prepare('SELECT result, candidates, matched FROM generation_run WHERE playlist_id = ? ORDER BY id DESC LIMIT 1').get(mix.id);
   assert.equal(runs.result, 'failed');
+});
+
+test('at zero novelty, verified Zvuk history can build the mix without local audio', async (t) => {
+  const favorites = Array.from({ length: 18 }, (_, i) => ({ id: String(2000 + i),
+    title: 'Favorite ' + i, artist: 'Artist ' + i, source: 'zvuk' }));
+  const f = fixture(async () => favorites);
+  t.after(f.cleanup);
+  const start = await f.engine.mix({ novelty: 0, excluded: [] });
+  assert.equal(start.items.length, 18);
+  assert.equal(start.novelty.unfamiliarShare, 0);
+  const refill = await f.engine.mix({ novelty: 0, refill: true, excluded: ['2000', '2001'] });
+  assert.equal(refill.items.length, 10);
+  assert.ok(refill.items.every(item => item.provider === 'zvuk' && !['2000', '2001'].includes(item.providerTrackId)));
 });

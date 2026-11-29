@@ -268,7 +268,8 @@ const OrbitAlbums = (() => {
     });
     menu.append(summary, panel);
     actions.append(menu);
-    node.append(actions);
+    if (large) body.append(actions);
+    else node.append(actions);
     return node;
   }
 

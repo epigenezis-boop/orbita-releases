@@ -108,7 +108,7 @@ app.whenReady().then(async()=>{
  handle('loudness-info',id=>loudnessStore.info(id));handle('loudness-local',id=>{const info=loudnessStore.info(id);if(!info?.eligible||!id.startsWith('local-'))throw Error(i18n.t('Файл недоступен для анализа'));return media.local(id);});handle('loudness-save',(id,stamp,p,complete)=>loudnessStore.put(id,stamp,p,complete));
  handle('like-track',async(id,liked)=>{const result=await api.likeTrack(id,liked);try{const current=String(playerState.trackId||'')===String(id);musicGraph?.recordFavorite({id,title:current?playerState.title:'',artist:current?playerState.artist:''},liked);}catch{}return result;});
  handle('auth-open' ,()=>authWindow());
- accountSession=new (require('./account-session.cjs').AccountSession)({api,stored,save,resume:()=>transport.resume(),changed:()=>{discovery.accountChanged();playlistDiscovery?.accountChanged();win.webContents.send('account-changed');},clear:async()=>{streamRequests.cancelPending();streamGeneration++;media.stopRemote();api.token=null;streamRequests.unblock();for(const child of authChildren)if(!child.isDestroyed())child.close();if(auth)auth.close();await web.closeAllConnections();await web.clearStorageData();siteIdentity.clear();fs.rmSync(vault(),{force:true});}});
+ accountSession=new (require('./account-session.cjs').AccountSession)({api,stored,save,resume:()=>transport.resume(),changed:()=>{discovery.accountChanged();playlistDiscovery?.accountChanged();playlistService?.cancelMix();win.webContents.send('account-changed');},clear:async()=>{streamRequests.cancelPending();streamGeneration++;media.stopRemote();api.token=null;streamRequests.unblock();for(const child of authChildren)if(!child.isDestroyed())child.close();if(auth)auth.close();await web.closeAllConnections();await web.clearStorageData();siteIdentity.clear();fs.rmSync(vault(),{force:true});}});
  handle('connect',async(token)=>{if(token!==undefined&&(typeof token!=='string'||token.length<10||token.length>4096||/[\r\n]/.test(token)))throw new Error(i18n.t('Неверный формат токена'));diagnostics.add('account-operation',{stage:token===undefined?'connect-site':'connect-manual'});const p=await accountSession.connect(token);if(auth)auth.close();return p;});
  handle('restore',()=>{diagnostics.add('account-operation',{stage:'restore'});return accountSession.restore();});
  handle('logout',()=>accountSession.logout());
@@ -199,7 +199,7 @@ function registerDiscovery() {
   if (playlistStore) {
    playlistStore.ensureSystemPlaylists();
    const playlistGraph = {
-    tasteData: () => musicGraph.tasteData(),
+    tasteData: (options) => musicGraph.tasteData(options),
     findProviderMapping: (provider, providerId) => musicGraph.findProviderMapping(provider, providerId),
     findRecordingByMbid: (recordingMbid) => musicGraph.findRecordingByMbid(recordingMbid),
     findProviderMappings: (recordingMbid, provider) => musicGraph.findProviderMappings(recordingMbid, provider),
@@ -213,12 +213,50 @@ function registerDiscovery() {
     catalogScope,
     cache: musicGraph?.cache,
    });
+   let snapshotFavorites;
+   let favoritesToken;
+   const familiarMetadata = new Map();
+   const familiarTracks = async (entries, { signal, history }) => {
+    const token = api.token;
+    if (!token || !accountSession?.profile) return [];
+    if (favoritesToken !== token) { favoritesToken = token; snapshotFavorites = null; familiarMetadata.clear(); }
+    if (!snapshotFavorites || snapshotFavorites.expires < Date.now()) {
+     try {
+      const collection = await api.collection(signal);
+      snapshotFavorites = { ids: collection.tracks.map(({ id }) => String(id)), expires: Date.now() + 120000 };
+     } catch { signal?.throwIfAborted(); }
+    }
+    const picks = new Map(entries.map((entry) => [entry.id, entry.weight]));
+    for (const id of snapshotFavorites?.ids || []) picks.set(id, 5);
+    const ids = [...picks].filter(([id]) => /^\d{1,24}$/.test(id) && !history.has('zvuk:' + id))
+     .sort((a, b) => b[1] - a[1]).slice(0, 180).map(([id]) => id);
+    const missing = ids.filter(id => (familiarMetadata.get(id)?.until || 0) < Date.now());
+    for (let at = 0; at < missing.length; at += 60) {
+     signal?.throwIfAborted();
+     try {
+      const tracks = await api.tracks(missing.slice(at, at + 60), signal);
+      if (api.token !== token) return [];
+      for (const track of tracks) familiarMetadata.set(String(track.id), { track, until: Date.now() + 900000 });
+     } catch { signal?.throwIfAborted(); break; }
+    }
+    if (familiarMetadata.size > 600) {
+     const keep = new Set(ids);
+     for (const id of familiarMetadata.keys()) if (!keep.has(id)) familiarMetadata.delete(id);
+    }
+    return api.token === token ? ids.flatMap(id => familiarMetadata.has(id) ? [familiarMetadata.get(id).track] : []) : [];
+   };
    const playlistEngine = createPlaylistEngine({
     store: playlistStore,
     taste,
     graph: playlistGraph,
     discovery: playlistDiscovery,
     provider: playlistProvider,
+    familiarTracks,
+    artistTags: async (id, signal) => {
+     const value = await providers.music.artistTags(id, signal);
+     return [...(Array.isArray(value?.genres) ? value.genres : []), ...(Array.isArray(value?.tags) ? value.tags : [])]
+      .filter(tag => tag.count > 0 && typeof tag.name === 'string').map(tag => tag.name);
+    },
     localLibrary,
    });
    const schedulerEngine = {
@@ -409,6 +447,12 @@ function registerDiscovery() {
  handle('playlist-rename', (id, value) => playlistCall('rename', id, value), 'main');
  handle('playlist-delete', id => playlistCall('remove', id), 'main');
  handle('playlist-update', id => playlistCall('update', id, { reason: 'manual' }), 'main');
+ handle('orbit-mix-cancel', () => { playlistService?.cancelMix(); return true; }, 'main');
+ handle('orbit-mix-generate', (novelty, refill, excluded) => {
+  if (!api.token || !accountSession?.profile) throw Error('mix-zvuk-required');
+  const ids = Array.isArray(excluded) ? excluded.slice(-300).filter(id => typeof id === 'string' && /^\d{1,24}$/.test(id)) : [];
+  return playlistCall('mix', { novelty, refill: refill === true, excluded: ids });
+ }, 'main');
  handle('playlist-cancel', id => playlistService ? playlistService.cancel(id) : false, 'main');
  handle('playlist-novelty-get', () => playlistService ? playlistService.preferences() : { mixNovelty: 50, minItems: 10 }, 'main');
  handle('playlist-novelty-set', value => playlistCall('setNovelty', value), 'main');

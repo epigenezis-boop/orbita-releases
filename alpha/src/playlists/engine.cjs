@@ -20,6 +20,8 @@ const {
   mergeConfig,
 } = require('./config.cjs');
 
+const { themeEvidence, streamingEvidence } = require('./autonomous.cjs');
+
 const SOURCE = Object.freeze({
   LISTENBRAINZ: 'listenbrainz',
   LOCAL: 'local',
@@ -43,6 +45,8 @@ const ALLOWED_REASON_CODES = new Set([
   'new-artist',
   'weekly-discovery',
   'local-library',
+  'zvuk-familiar',
+  'theme-match',
   'pinned',
   ...NOVELTY_CODES,
 ]);
@@ -508,6 +512,10 @@ function buildModel(snapshot, profileValue, nowMs) {
     artistPlays,
     artistMeta,
     index,
+    streaming: streamingEvidence(snapshot, nowMs),
+    recordingTags: groupTags(snapshot?.recordingTags, 'recording_id'),
+    releaseTags: groupTags(snapshot?.releaseTags, 'recording_id'),
+    artistTags: groupTags(snapshot?.artistTags, 'artist_id'),
     nowMs,
   };
 }
@@ -532,7 +540,17 @@ function lookupMapping(graph, provider, providerId) {
   }
 }
 
-function collectTags(candidate) {
+function groupTags(rows, column) {
+  const grouped = new Map();
+  for (const row of rows || []) {
+    const key = normKey(row[column]);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(row);
+  }
+  return grouped;
+}
+
+function collectTags(candidate, inherited = []) {
   const output = new Map();
 
   function add(value, fallbackKind) {
@@ -563,6 +581,7 @@ function collectTags(candidate) {
 
   fromObject(candidate);
   fromObject(candidate?.recording);
+  for (const tag of inherited) add(tag, tag.kind);
   return [...output.values()];
 }
 
@@ -614,7 +633,7 @@ function createCandidateView(candidate, index, model, graph) {
     for (const value of [candidate?.id, candidate?.recording?.id, candidate?.recording?.mbid,
       candidate?.recordingMbid]) {
       const mapping = lookupMapping(graph, 'musicbrainz', value);
-      const entityId = mapping?.entity_id ?? mapping?.entityId;
+      const entityId = mapping?.entity_id ?? mapping?.entityId ?? graph.findRecordingByMbid?.(value)?.id;
       if (entityId !== null && entityId !== undefined) {
         internalRecordingId = entityId;
         addRecording(entityId);
@@ -632,7 +651,12 @@ function createCandidateView(candidate, index, model, graph) {
     ? (normKey(primaryArtist.id) || normKey(primaryArtist.name))
     : null;
 
-  const tags = collectTags(candidate);
+  const linkedArtists = model.index.links.get(entityKey(internalRecordingId)) || [];
+  const releaseTags = model.releaseTags.get(normKey(internalRecordingId)) || [];
+  const tags = collectTags(candidate, [
+    ...(model.recordingTags.get(normKey(internalRecordingId)) || []),
+    ...[...linkedArtists].flatMap((id) => model.artistTags.get(normKey(id)) || []),
+  ]);
   const genreKeys = tags.filter((tag) => tag.kind === 'genre').map((tag) => tag.key);
   const tagKeys = tags.filter((tag) => tag.kind === 'tag').map((tag) => tag.key);
 
@@ -649,6 +673,7 @@ function createCandidateView(candidate, index, model, graph) {
 
   let affinity = 0;
   if (preferredArtist) affinity += 3;
+  affinity += model.streaming.outcomes.get('recording:' + internalRecordingId) || 0;
   if (genreAffinity) affinity += 1.5;
   if (tagAffinity) affinity += 1;
   const listenCount = finite(candidate?.listenCount ?? candidate?.listen_count);
@@ -669,6 +694,7 @@ function createCandidateView(candidate, index, model, graph) {
     artistKeys,
     primaryArtistKey,
     tags,
+    releaseTags: releaseTags.map((tag) => ({ key: lower(tag.name) })),
     genreKeys,
     tagKeys,
     preferredArtist,
@@ -1246,6 +1272,12 @@ function selectMixDay(discoveryViews, localViews, model, config, preferences, op
   };
 }
 
+function themeLevel(ruleKey, view) {
+  if (themeEvidence(ruleKey, view.tags)) return 3;
+  if (themeEvidence(ruleKey, view.releaseTags || [])) return 2;
+  return Number(Boolean(view.artistTheme));
+}
+
 function selectForRule(ruleKey, views, model, config, target, options = {}) {
   const goal = Math.max(1, Number(target) || targetOf(ruleKey, config));
   const rule = config.rules[ruleKey] || DEFAULT_CONFIG.rules[ruleKey] || {};
@@ -1255,6 +1287,11 @@ function selectForRule(ruleKey, views, model, config, target, options = {}) {
   const pick = (list, limit = goal) => pickViews(list, rule, limit, options);
 
   if (!allowed.length) return [];
+  if (themeEvidence(ruleKey, []) !== null) {
+    return pick(allowed.filter((view) => themeLevel(ruleKey, view) > 0)
+      .sort((a, b) => (themeLevel(ruleKey, b) - themeLevel(ruleKey, a)) * 2 +
+        Number(b.liked) - Number(a.liked) || byScore(a, b)));
+  }
 
   if (ruleKey === 'mix_day') {
     // Balanced familiar/new material. "Recent" is represented by an artist the
@@ -1502,7 +1539,8 @@ function buildReason(view, ruleKey, model) {
     codes.push('local-library');
     if (view?.preferredArtist) codes.push('taste-artist');
   } else {
-    codes.push('listenbrainz');
+    codes.push(view?.familiarItem ? 'zvuk-familiar' : 'listenbrainz');
+    if (themeEvidence(ruleKey, []) !== null && themeLevel(ruleKey, view)) codes.push('theme-match');
     if (view?.preferredArtist) codes.push('taste-artist');
     if (view?.genreAffinity) codes.push('taste-genre');
     if (view?.tagAffinity) codes.push('taste-tag');
@@ -1613,7 +1651,7 @@ async function resolveDiscoveryViews(views, context) {
     try {
       item = view.source === SOURCE.LOCAL
         ? await provider.resolveLocal(view.localTrack, { signal })
-        : await provider.resolveDiscovery(view.candidate, { playlistId, signal });
+        : view.familiarItem || await provider.resolveDiscovery(view.candidate, { playlistId, signal });
       checkAbort(signal);
     } catch (error) {
       if (isAbort(error, signal)) throw error;
@@ -1631,7 +1669,7 @@ async function resolveDiscoveryViews(views, context) {
       continue;
     }
     const normalized = normalizeProviderItem(item, view, ruleKey, model);
-    if (!normalized) {
+    if (!normalized || !isStreamingItem(normalized)) {
       unavailable++;
       continue;
     }
@@ -1640,6 +1678,7 @@ async function resolveDiscoveryViews(views, context) {
         (keys.provider && providers.has(keys.provider))) {
       continue;
     }
+    if (history.has('zvuk:' + normalized.providerTrackId)) continue;
     if (history.size) {
       let seen = false;
       for (const key of itemRecordingKeys(normalized)) {
@@ -1663,7 +1702,8 @@ async function resolveDiscoveryViews(views, context) {
     if (ruleKey === 'mix_day') {
       normalized.reason = applyNoveltyReason(
         normalized.reason,
-        view.noveltyCode || noveltyCodeForView(view, view.source === SOURCE.LOCAL),
+        model.streaming.signals.has(normalized.providerTrackId)
+          ? 'novelty-familiar' : view.noveltyCode || noveltyCodeForView(view),
       );
     }
     if (view.source === SOURCE.LOCAL) normalized.source = SOURCE.LOCAL;
@@ -2083,6 +2123,8 @@ function createPlaylistEngine({
   discovery,
   provider,
   localLibrary = null,
+  familiarTracks = async () => [],
+  artistTags,
   now = () => Date.now(),
   config = DEFAULT_CONFIG,
 } = {}) {
@@ -2136,7 +2178,7 @@ function createPlaylistEngine({
 
   async function safeSnapshot(state) {
     try {
-      return await graph.tasteData();
+      return await graph.tasteData({ streaming: true });
     } catch {
       pushError(state, 'graph-unavailable');
       return {};
@@ -2144,15 +2186,36 @@ function createPlaylistEngine({
   }
 
   async function generateItems({
-    record, key, rule, model, playlistId, signal, state, preferences, onProgress, avoid, target,
+    record, key, rule, model, playlistId, signal, state, preferences, onProgress, avoid, target, mixHistory,
   }) {
     const seedSets = deriveSeedSets(model, key, settings);
-    const history = key === 'weekly_discoveries' ? await historyOf(store, playlistId) : new Set();
+    const history = mixHistory || (key === 'weekly_discoveries' ? await historyOf(store, playlistId) : new Set());
     const mix = key === 'mix_day';
     // Automatic recommendations are streaming-only. Local listening can still
     // influence the Taste profile, but local files never enter the candidate
     // pool, headline novelty selection or emergency fallback.
     const localViews = [];
+    const familiar = [];
+    if (mix || themeEvidence(key, []) !== null) {
+      const tracks = await familiarTracks([...model.streaming.signals.values()], { signal, history });
+      checkAbort(signal);
+      for (const track of tracks) {
+        const item = provider.resolveCurrentTrack?.({ ...track, source: 'zvuk' });
+        if (!item || !isStreamingItem(item) || history.has('zvuk:' + item.providerTrackId)) continue;
+        const prior = model.streaming.signals.get(item.providerTrackId);
+        const recordingId = item.recordingId ?? prior?.recordingId;
+        if (history.has(String(recordingId))) continue;
+        const recording = model.index.recordingsById.get(entityKey(recordingId));
+        const candidate = { id: recording?.mbid || 'zvuk:' + item.providerTrackId, recordingId,
+          artist: track.artist, artists: (track.artists || []).map((a) => ({ name: a.title })), source: SOURCE.TASTE };
+        const view = createCandidateView(candidate, familiar.length, model, graph);
+        view.familiarRecording = true;
+        view.affinity += (prior?.weight || 3) + (recordingId == null ? model.streaming.outcomes.get(item.providerTrackId) || 0 : 0);
+        view.familiarItem = item;
+        if (!prior) model.streaming.signals.set(item.providerTrackId, { weight: 4 });
+        familiar.push(view);
+      }
+    }
     const poolMultiplier = Math.max(1, Number(settings.pool?.collectMultiplier) || 2);
     const maxPoolCandidates = Math.max(1, Number(settings.pool?.maxCandidates) || 120);
     const poolGoal = Math.max(target, Math.min(target * poolMultiplier, maxPoolCandidates));
@@ -2162,7 +2225,8 @@ function createPlaylistEngine({
     });
 
     let poolData = { candidates: [], errors: [], calls: 0, seedIds: [] };
-    if (seedSets.length) {
+    if (seedSets.length && !(mix && preferences.mixNovelty === 0 &&
+        selectMixDay(familiar, [], model, settings, preferences, { limit: target }).views.length >= target)) {
       poolData = await collectPool({
         discovery,
         seedSets,
@@ -2174,7 +2238,7 @@ function createPlaylistEngine({
         target,
         poolGoal,
         estimateSelected: (candidates) => {
-          const candidateViews = buildCandidateViews(candidates, model, graph);
+          const candidateViews = [...familiar, ...buildCandidateViews(candidates, model, graph)];
           if (mix) {
             return selectMixDay(candidateViews, localViews, model, settings, preferences, {
               limit: poolGoal,
@@ -2183,14 +2247,36 @@ function createPlaylistEngine({
           return selectForRule(key, candidateViews, model, settings, poolGoal).length;
         },
       });
-    } else {
+    } else if (!seedSets.length) {
       pushError(state, 'no-seeds');
     }
 
     const poolViews = markCrossOverlap(
-      markHistory(buildCandidateViews(poolData.candidates, model, graph), history),
+      markHistory([...familiar, ...buildCandidateViews(poolData.candidates, model, graph)]
+        .filter((view) => !hasAny(history, view.recordingKeys)), history),
       avoid,
     );
+    if (artistTags && themeEvidence(key, []) !== null) {
+      const themed = new Map();
+      for (const view of poolViews.filter(view => !view.negative && !themeLevel(key, view)).sort(byScore)) {
+        const artist = view.candidate?.recording?.artists?.[0]?.id ||
+          view.artistRefs.find(ref => /^[0-9a-f-]{36}$/i.test(ref.id || ''))?.id;
+        if (!/^[0-9a-f-]{36}$/i.test(artist || '')) continue;
+        if (!themed.has(artist)) {
+          if (themed.size >= 8) continue;
+          checkAbort(signal);
+          try {
+            const tags = await artistTags(artist, signal);
+            themed.set(artist, themeEvidence(key, tags.map(name => ({ key: lower(name) }))));
+          } catch (error) {
+            checkAbort(signal);
+            if (error.code === 'rate-limited') break;
+            themed.set(artist, false);
+          }
+        }
+        view.artistTheme = themed.get(artist);
+      }
+    }
     const accumulator = {
       recordings: new Set(),
       providers: new Set(),
@@ -2577,6 +2663,15 @@ function createPlaylistEngine({
 
   return {
     generate,
+    async mix({ novelty, refill, excluded, signal }) {
+      const state = { errors: [], maxErrors: 20 };
+      const model = buildModel(await safeSnapshot(state), await safeProfile(), nowMsOf(now));
+      Object.assign(model, { limits: settings.limits, pool: settings.pool, seeds: settings.seeds, novelty: settings.novelty });
+      const preferences = normalizePreferences({ mixNovelty: novelty });
+      const mixHistory = new Set([...model.streaming.recent, ...excluded.map((id) => 'zvuk:' + id)]);
+      return generateItems({ key: 'mix_day', rule: settings.rules.mix_day, model, signal, state,
+        preferences, avoid: new Set(), target: refill ? 10 : 18, mixHistory });
+    },
     updateNow(idOrKey, options = {}) {
       return generate(idOrKey, { ...options, reason: text(options.reason) || 'manual' });
     },

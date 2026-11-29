@@ -1168,11 +1168,11 @@ test('discovery candidates are bounded to thirty and never become a huge run', a
   assert.equal(store._runs.at(-1).matched, result.matched);
 });
 
-test('the default config exposes the four documented smart playlist types', () => {
+test('the default config exposes the seven smart playlist types', () => {
   assert.deepEqual(Object.keys(CONFIG.rules).sort(), [
-    'around_favorite', 'mix_day', 'new_horizons', 'weekly_discoveries',
+    'around_favorite', 'day_energy', 'deep_dive', 'mix_day', 'new_horizons', 'retro_future', 'weekly_discoveries',
   ]);
-  assert.equal(SYSTEM_PLAYLISTS.length, 4);
+  assert.equal(SYSTEM_PLAYLISTS.length, 7);
   assert.ok(SYSTEM_PLAYLISTS.some((entry) => entry.system_key === 'mix_day'));
   assert.ok(SYSTEM_PLAYLISTS.every((entry) => entry.type === 'smart'));
 });
@@ -1182,7 +1182,7 @@ test('config exposes targets, candidate pool and request budget', () => {
     mix_day: 50,
     around_favorite: 30,
     new_horizons: 30,
-    weekly_discoveries: 30,
+    weekly_discoveries: 30, day_energy: 30, deep_dive: 30, retro_future: 30,
   });
   for (const key of Object.keys(CONFIG.targets)) {
     assert.equal(CONFIG.rules[key].target, CONFIG.targets[key]);

@@ -725,9 +725,9 @@ test('source keeps native markup hooks and avoids forbidden integrations', () =>
   const html = fs.readFileSync(path.resolve(__dirname, '../src/index.html'), 'utf8');
   const renderer = fs.readFileSync(path.resolve(__dirname, '../src/renderer.js'), 'utf8');
   assert.match(html, /id="orbitNav"[^>]*>.*?<span>Моя орбита<\/span>/);
-  assert.match(html, /<button id="discoveryNav"[\s\S]*?<button id="orbitNav"/);
+  assert.doesNotMatch(html, /id="discoveryNav"/);
   assert.match(html, /href="playlists\.css"/);
-  assert.match(html, /<script src="discovery-ui\.js"><\/script><script src="playlists-ui\.js"><\/script>/);
+  assert.match(html, /<script src="orbit-mix\.js"><\/script><script src="playlists-ui\.js"><\/script>/);
   assert.match(html, /id="orbitNoveltyRange"/);
   assert.match(html, /id="orbitProgressList"/);
   assert.match(html, /id="orbitMenu"/);

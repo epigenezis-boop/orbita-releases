@@ -86,24 +86,5 @@ await widget.screenshot({path:out+'/widget.png'});assert.match(await widget.loca
  await fallback.evaluate(()=>{window.__oldAudio=audio;AudioContext.prototype.resume=async()=>{throw Error('Synthetic resume failure');};});
  await fallback.locator('#rows .row').first().click();await fallback.waitForFunction(()=>equalizer.failed&&audio!==window.__oldAudio&&!audio.paused);assert.equal(await fallback.evaluate(()=>equalizer.audio===audio),true);
  await fallback.evaluate(()=>{audio.currentTime=33;audio.dispatchEvent(new Event('timeupdate'));});await fallback.waitForFunction(()=>window.__player.time===33);assert.equal(await fallback.locator('#elapsed').textContent(),'0:33');
- // Discovery uses the current player and queue after the user chooses a catalog version.
- await page.locator('#discoveryNav').click();
- await page.locator('[data-seed]').first().fill('Epica');
- await page.locator('#discoveryFind').click();
- await page.waitForFunction(()=>document.querySelectorAll('#discoveryChoices option').length===3);
- assert.equal(await page.locator('#discoveryGenerate').isDisabled(),true);
- await page.locator('#discoveryChoices select').selectOption('seed-1');
- await page.locator('#discoveryGenerate').click();
- const candidate=page.locator('.discoveryCard').first();
- await candidate.getByRole('button',{name:'Select version',exact:true}).click();
- await candidate.getByRole('button',{name:'Queue',exact:true}).click();
- await page.waitForFunction(()=>window.__saved.queue.some(t=>t.id==='1'));
- await candidate.getByRole('button',{name:'Play',exact:true}).click();
- await page.waitForFunction(()=>window.__player.trackId==='1');
- await candidate.getByRole('button',{name:'Like',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('.discoveryCard [aria-pressed=true]')!==null);
- await page.locator('#queueNav').click();
- assert.equal(await page.locator('#discoveryPanel').isVisible(),false);
- assert.equal(await page.locator('#rows').isVisible(),true);
- console.log('PASS Discovery UI: artist ambiguity, manual match choice, queue, play and feedback.');
+ assert.equal(await page.locator('#discoveryNav, #discoveryPanel').count(),0);
  assert.deepEqual(errors,[]);console.log('Browser scenarios passed: font, compact layout, queue edits, history navigation, notifications, local/flow screens, 1050px width, four sunset palettes, centered sun, expanded mood controls, animated waves, reduced motion, hidden animation pause.');await browser.close();server.close();})().catch(e=>{console.error(e);server.close();process.exit(1)});

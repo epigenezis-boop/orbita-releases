@@ -632,3 +632,24 @@
     justify-content: flex-start;
   }
 }
+
+.orbitMix {
+  margin: 0 0 16px;
+  padding: 14px;
+  border: 1px solid var(--soft-edge);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.orbitMix h3 { margin: 0 0 10px; }
+.orbitMixControls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.orbitMixControls input { width: min(190px, 100%); }
+.orbitMixControls button { min-height: 36px; }
+#orbitMixStatus { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+#orbitMixStatus:empty { display: none; }
+.orbitCardActions .orbitPlay, .orbitCardMenu > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+}
+.orbitCardActions details, .orbitToolbar details { margin: 0; padding: 0; border: 0; }

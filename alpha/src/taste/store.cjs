@@ -36,7 +36,7 @@ function loadTasteData(database, options = {}) {
   const since = new Date(now - maxHistoryDays * DAY).toISOString();
   const sql = (query) => database.prepare(query);
 
-  const events = sql(`SELECT id, type, recording_id, created_at, played_ms, duration_ms, provider, detail
+  const events = sql(`SELECT id, type, recording_id, created_at, played_ms, duration_ms, provider, provider_track_id, detail
     FROM user_event WHERE created_at >= ? AND entity_type <> 'release_group'
     ORDER BY id DESC LIMIT ?`).all(since, maxEvents)
     .map((event) => ({ ...event, detail: parseDetail(event.detail) }));
@@ -169,8 +169,21 @@ function loadTasteData(database, options = {}) {
     WHERE entity_type <> 'release_group'`).get();
   const lastUpdated = sql("SELECT value FROM graph_meta WHERE key = 'last_updated'").get()?.value || null;
 
+  const releaseTags = options.streaming ? sql(
+    "SELECT DISTINCT r.object_id AS recording_id, t.name, t.kind FROM relation r " +
+    "JOIN release edition ON edition.id = r.subject_id " +
+    "JOIN entity_tag et ON et.entity_id = edition.release_group_id AND et.entity_type = 'release_group' " +
+    "JOIN tag t ON t.id = et.tag_id WHERE r.subject_type = 'release' AND r.object_type = 'recording' " +
+    "AND r.predicate = 'contains' AND r.source = 'musicbrainz' AND et.source = 'musicbrainz' " +
+    "AND NOT EXISTS (SELECT 1 FROM release_group g WHERE g.id = edition.release_group_id " +
+    "AND (g.secondary_types LIKE '%Compilation%' OR g.secondary_types LIKE '%Soundtrack%'))"
+  ).all() : [];
+  const streamingMappings = options.streaming ? sql("SELECT entity_id, provider_id FROM provider_mapping WHERE entity_type = 'recording' AND provider = 'zvuk' AND confidence IN ('identifier', 'confirmed', 'metadata') ORDER BY last_confirmed_at DESC LIMIT 5000").all() : [];
+
   return {
     events,
+    streamingMappings,
+    releaseTags,
     ratings,
     recordings,
     artists,

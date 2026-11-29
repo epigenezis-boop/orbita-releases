@@ -157,6 +157,9 @@ function createProviders(fetch, options = {}) {
       artistById(id, signal) {
         return music.get('/artist/' + id, { fmt: 'json' }, { signal });
       },
+      artistTags(id, signal) {
+        return music.get('/artist/' + id, { fmt: 'json', inc: 'genres+tags' }, { signal });
+      },
       recording(id, signal) {
         return music.get('/recording/' + id, {
           fmt: 'json', inc: 'artist-credits+releases+release-groups+isrcs+genres+tags',

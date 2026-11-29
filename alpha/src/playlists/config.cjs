@@ -15,11 +15,30 @@ const TASTE_VERSION = 1;
 // that satisfies both boundaries.
 const RECOMMEND_COUNT = 30;
 
+const THEMES = [
+  [
+    "day_energy",
+    "Энергия дня",
+    "Динамичная музыка с опорой на твой вкус"
+  ],
+  [
+    "deep_dive",
+    "Глубокое погружение",
+    "Атмосферная и эмоциональная музыка"
+  ],
+  [
+    "retro_future",
+    "Ретро-футуризм",
+    "Synthwave и близкая электроника"
+  ]
+];
+
 const RULE_KEYS = Object.freeze([
   'mix_day',
   'around_favorite',
   'new_horizons',
   'weekly_discoveries',
+  ...THEMES.map(([key]) => key),
 ]);
 
 // Goals, not licences to add random music. The adaptive pool stops as soon as
@@ -29,6 +48,7 @@ const TARGETS = Object.freeze({
   around_favorite: 30,
   new_horizons: 30,
   weekly_discoveries: 30,
+  ...Object.fromEntries(THEMES.map(([key]) => [key, 30])),
 });
 
 // Discovery only accepts 10/20/30 candidates per request. One call therefore
@@ -65,6 +85,10 @@ const NOVELTY = Object.freeze({
 // Per-type rules. Seeds and candidate filters are implemented in engine.cjs;
 // these values only describe counts and refresh behaviour.
 const RULES = Object.freeze({
+  ...Object.fromEntries(THEMES.map(([key, name, description]) => [key, Object.freeze({
+    key, name, description, category: 'daily', refreshMinutes: 24 * 60,
+    mode: 'medium', maxPerArtist: 2, target: TARGETS[key], recommendCount: RECOMMEND_COUNT,
+  })])),
   mix_day: Object.freeze({
     key: 'mix_day',
     name: 'Микс дня',

@@ -25,36 +25,7 @@ const FORBIDDEN_JSON_KEYS = new Set([
   'token', 'accesstoken', 'refreshtoken', 'cookie', 'cookies', 'authorization', 'secret',
 ]);
 
-const SYSTEM_DEFINITIONS = Object.freeze([
-  Object.freeze({
-    systemKey: 'mix_day',
-    name: 'Микс дня',
-    category: 'daily',
-    refreshMinutes: 24 * 60,
-    description: 'Сбалансированный микс знакомого и нового',
-  }),
-  Object.freeze({
-    systemKey: 'around_favorite',
-    name: 'Вокруг любимого',
-    category: 'daily',
-    refreshMinutes: 24 * 60,
-    description: 'Новая музыка рядом с любимыми исполнителями',
-  }),
-  Object.freeze({
-    systemKey: 'new_horizons',
-    name: 'Новые горизонты',
-    category: 'daily',
-    refreshMinutes: 24 * 60,
-    description: 'Незнакомые исполнители с близким вкусом',
-  }),
-  Object.freeze({
-    systemKey: 'weekly_discoveries',
-    name: 'Открытия недели',
-    category: 'weekly',
-    refreshMinutes: 7 * 24 * 60,
-    description: 'Новые находки без повторов прошлых выпусков',
-  }),
-]);
+const { SYSTEM_PLAYLISTS: SYSTEM_DEFINITIONS } = require('./config.cjs');
 
 function failure(code, message) {
   const error = new Error(message || code);

@@ -157,22 +157,22 @@ test('system playlists are seeded once with stable keys and refresh intervals', 
   const first = store.ensureSystemPlaylists();
   const second = store.ensureSystemPlaylists();
 
-  assert.equal(first.length, 4);
-  assert.equal(second.length, 4);
-  assert.equal(store.list().length, 4);
-  assert.equal(count(db, 'playlist'), 4);
+  assert.equal(first.length, 7);
+  assert.equal(second.length, 7);
+  assert.equal(store.list().length, 7);
+  assert.equal(count(db, 'playlist'), 7);
 
   assert.deepEqual(first.map((playlist) => playlist.systemKey), [
-    'mix_day', 'around_favorite', 'new_horizons', 'weekly_discoveries',
+    'mix_day', 'around_favorite', 'new_horizons', 'weekly_discoveries', 'day_energy', 'deep_dive', 'retro_future',
   ]);
   assert.deepEqual(first.map((playlist) => playlist.name), [
-    'Микс дня', 'Вокруг любимого', 'Новые горизонты', 'Открытия недели',
+    'Микс дня', 'Вокруг любимого', 'Новые горизонты', 'Открытия недели', 'Энергия дня', 'Глубокое погружение', 'Ретро-футуризм',
   ]);
   assert.deepEqual(first.map((playlist) => playlist.category), [
-    'daily', 'daily', 'daily', 'weekly',
+    'daily', 'daily', 'daily', 'weekly', 'daily', 'daily', 'daily',
   ]);
   assert.deepEqual(first.map((playlist) => playlist.refreshMinutes), [
-    1440, 1440, 1440, 10080,
+    1440, 1440, 1440, 10080, 1440, 1440, 1440,
   ]);
 
   for (const playlist of first) {
@@ -373,7 +373,7 @@ test('due checks honour daily/weekly refresh, missing versions, auto and active 
   assert.equal(store.isDue(mix.id, clock), true);
   assert.equal(store.isDue(weekly, clock), true);
   assert.deepEqual(store.duePlaylists(clock).map((entry) => entry.systemKey).sort(),
-    ['around_favorite', 'mix_day', 'new_horizons', 'weekly_discoveries']);
+    ['around_favorite', 'day_energy', 'deep_dive', 'mix_day', 'new_horizons', 'retro_future', 'weekly_discoveries']);
 
   store.createVersion(mix.id, { items: [manualItem(1)], source: 'taste' });
   store.createVersion(weekly.id, { items: [manualItem(2)], source: 'taste' });
@@ -387,7 +387,7 @@ test('due checks honour daily/weekly refresh, missing versions, auto and active 
 
   assert.deepEqual(
     store.duePlaylists(clock + 24 * 60 * 60_000).map((entry) => entry.systemKey).sort(),
-    ['around_favorite', 'mix_day', 'new_horizons']
+    ['around_favorite', 'day_energy', 'deep_dive', 'mix_day', 'new_horizons', 'retro_future']
   );
 
   // A manual playlist has auto = 0 and is never due.

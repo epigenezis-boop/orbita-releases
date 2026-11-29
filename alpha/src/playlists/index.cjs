@@ -7,6 +7,7 @@ function createPlaylistService({ store, engine, provider, scheduler, log = () =>
   if (!store || !engine) throw new TypeError('playlist service requires store and engine');
   let tail = Promise.resolve();
   let stopped = false;
+  let mixRun;
   // One pending generation per playlist. Repeated clicks and the scheduler must
   // never start a parallel generation for the same playlist.
   const pending = new Map();
@@ -228,6 +229,22 @@ function createPlaylistService({ store, engine, provider, scheduler, log = () =>
       }
       return cancelled;
     },
+    mix(options) {
+      service.cancelMix();
+      const job = new AbortController();
+      mixRun = job;
+      return serial(async () => {
+        job.signal.throwIfAborted();
+        const value = await engine.mix({ ...options, signal: job.signal });
+        job.signal.throwIfAborted();
+        return { tracks: value.items.map(({ track }) => track), novelty: value.novelty };
+      }).finally(() => { if (mixRun === job) mixRun = null; });
+    },
+    cancelMix() {
+      const error = new Error('cancelled');
+      error.code = 'cancelled';
+      mixRun?.abort(error);
+    },
     isBusy(id) {
       if (id === undefined || id === null) return pending.size > 0;
       return pending.has(String(id));
@@ -332,6 +349,7 @@ function createPlaylistService({ store, engine, provider, scheduler, log = () =>
     stop() {
       stopped = true;
       service.cancel();
+      service.cancelMix();
       scheduler?.stop();
     },
     async whenIdle() {

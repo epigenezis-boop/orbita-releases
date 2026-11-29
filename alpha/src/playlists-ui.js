@@ -592,6 +592,7 @@ const OrbitPlaylists = (() => {
   }
 
   async function openPlaylist(id, options = {}) {
+    window.OrbitMix?.stop();
     const version = options.version ?? null;
     const ticket = ++openTicket;
     suspended = null;
