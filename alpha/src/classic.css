@@ -197,12 +197,12 @@
 [data-shell="classic"][data-theme="light"] #wavePanel { --wave-wash: linear-gradient(#ffe2a926,#ffe2a926); }
 [data-shell="classic"][data-theme="green"] #wavePanel { --wave-wash: linear-gradient(#3659322a,#3659322a); }
 [data-shell="classic"][data-theme="purple"] #wavePanel { --wave-wash: linear-gradient(#5c32632f,#5c32632f); }
+[data-shell="classic"] #wavePanel .waveActions { justify-content: flex-end; }
 [data-shell="classic"] #wavePanel .waveSettings > summary {
   width: fit-content;
-  margin-inline-start: -5px;
-  padding: 5px 8px;
-  border-radius: 5px;
-  background: var(--surface);
+  margin-inline-start: auto;
+  padding: 5px 0;
+  background: transparent;
   color: var(--teal);
   font-weight: 600;
 }
