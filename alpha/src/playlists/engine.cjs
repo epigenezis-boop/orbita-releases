@@ -2145,6 +2145,7 @@ function createPlaylistEngine({
   }) {
     const mix = key === 'mix_day';
     const tagGroups = THEME_TAGS[key];
+    const enough = () => items.length >= Math.min(target, rule.minimumBatchSize ?? target);
     const deadline = AbortSignal.timeout(budget?.ms ?? settings.pool.maxMs);
     const signal = userSignal ? AbortSignal.any([userSignal, deadline]) : deadline;
     const history = mixHistory || (key === 'weekly_discoveries' ? await historyOf(store, playlistId) : new Set());
@@ -2206,7 +2207,7 @@ function createPlaylistEngine({
     }
 
     async function fetchBatch(request) {
-      if (calls >= maxCalls || seen.size + familiarExamined >= maxCandidates || items.length >= target) return;
+      if (calls >= maxCalls || seen.size + familiarExamined >= maxCandidates || enough()) return;
       const signature = request.tags
         ? request.tags.slice().sort().join('|') + ':' + request.popularity.join('-')
         : request.seeds.slice().sort().join('|') + ':' + request.mode;
@@ -2289,10 +2290,10 @@ function createPlaylistEngine({
 
       if (tagGroups && discovery.playlistBatch) {
         for (const tags of tagGroups) {
-          if (items.length >= target) break;
+          if (enough()) break;
           await fetchBatch({ tags, popularity: [65, 100], mode: rule.mode });
         }
-        if (items.length < target && calls < maxCalls) {
+        if (!enough() && calls < maxCalls) {
           const thematicIds = new Set();
           const addThemeArtist = artist => {
             if (artist?.mbid && !artistIsNegative(model, artistKeysOf(artist))) thematicIds.add(artist.mbid);
@@ -2317,20 +2318,20 @@ function createPlaylistEngine({
             }
           }
           const themed = [...thematicIds].slice(0, 24);
-          for (let pos = 0; pos < themed.length && calls < maxCalls - 2 && items.length < target; pos += 4) {
+          for (let pos = 0; pos < themed.length && calls < maxCalls - 2 && !enough(); pos += 4) {
             await fetchBatch({ seeds: themed.slice(pos, pos + 4), mode: modes[(pos / 4) % modes.length], thematic: true });
           }
         }
         for (const tags of tagGroups) {
-          if (items.length >= target || calls >= maxCalls) break;
+          if (enough() || calls >= maxCalls) break;
           await fetchBatch({ tags, popularity: [0, 65], mode: rule.mode });
         }
       }
       // Rotate seed groups and modes independently so a duplicate or empty
       // response never prevents trying an untried combination.
-      for (let offset = 0; offset < modes.length && calls < maxCalls && items.length < target; offset++) {
+      for (let offset = 0; offset < modes.length && calls < maxCalls && !enough(); offset++) {
         for (const [index, group] of seeds.entries()) {
-          if (items.length >= target || calls >= maxCalls || seen.size + familiarExamined >= maxCandidates) break;
+          if (enough() || calls >= maxCalls || seen.size + familiarExamined >= maxCandidates) break;
           await fetchBatch({ seeds: group, mode: modes[(index + offset) % modes.length], thematic: Boolean(tagGroups) });
         }
       }
@@ -2338,7 +2339,7 @@ function createPlaylistEngine({
 
       // Preserve the existing strict rules for novelty/history. Relax only
       // after looking for additional candidates, and only below the same floor.
-      if (items.length < target) await fill({ overlap: true });
+      if (!enough()) await fill({ overlap: true });
       const strict = ['new_horizons', 'weekly_discoveries'].includes(key);
       if (!mix && items.length < target && strict &&
           strictViewsFor(key, views.filter(view => !view.negative), model).length < rule.relaxBelow) {

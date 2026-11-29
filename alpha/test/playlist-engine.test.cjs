@@ -1806,3 +1806,21 @@ test('mix_day at 0% novelty cannot be filled with local files', async () => {
   assert.equal(JSON.stringify(store._runs).includes('local-preferred-0-0'), false);
   assert.equal(JSON.stringify(store._runs).includes('local-other-0-0'), false);
 });
+
+test('a thematic batch with 24 playable tracks stops before another provider request', async () => {
+  const candidates = distinctCandidates('theme', 0, 24).map(row => ({
+    ...row, recording: { ...row.recording, genres: ['synthwave'] },
+  }));
+  const discovery = createDiscovery((_seeds, call) => call === 1 ? candidates : []);
+  const engine = makeEngine({
+    store: createStore(),
+    taste: createTaste(profile({ preferredArtists: [{ id: 1, mbid: 'artist-seed', name: 'Seed' }] })),
+    graph: createGraph(snapshot()),
+    discovery,
+    provider: createProvider(),
+  });
+  const result = await engine.generate('retro_future');
+  assert.equal(result.result, 'updated');
+  assert.equal(result.matched, 24);
+  assert.equal(discovery.calls.recommend.length, 1);
+});

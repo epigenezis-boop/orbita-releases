@@ -167,7 +167,8 @@ version. Never replace a good version with an empty one.
   A run stops at the playable target, at most 300 unique candidates, 10 batch
   requests, or five minutes. The endless mix uses smaller budgets and only
   sequences tracks accepted by the matcher. Empty batches do not end the run
-  while a distinct request remains.
+  while a distinct request remains. For thematic playlists, 20 playable tracks
+  are enough to stop fetching after the current batch. The cap remains 30.
 - Mix day: prefer positive artists/genres, include some recent and some new
   material, at most 2 tracks per artist, no negative artists/recordings. All
   familiar and unfamiliar material comes from the streaming catalog.

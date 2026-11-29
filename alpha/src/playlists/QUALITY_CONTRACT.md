@@ -35,7 +35,8 @@ service). Payload may include `candidates`, `matched`, `target`.
    mix uses shorter budgets. Vary artist groups, Radio modes and thematic tags.
    Deduplicate before metadata lookup and keep temporary failures distinct.
 3. Targets: `mix_day` 50, `around_favorite` 30, `new_horizons` 30,
-   `weekly_discoveries` 30. Each of the three thematic playlists also targets 30.
+   `weekly_discoveries` 30. The three thematic playlists accept 20–30. After
+   resolving a batch that reaches 20, do not request another batch.
 4. Minimum: if a previous version exists and the new playable count is below
    `max(minItems, ceil(previousPlayableCount * 0.5))`, do NOT commit; keep the
    previous version and return `{ result:'failed', errors:[...,'below-minimum'] }`.

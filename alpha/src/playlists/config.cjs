@@ -82,7 +82,7 @@ const NOVELTY = Object.freeze({
 const RULES = Object.freeze({
   ...Object.fromEntries(THEMES.map(([key, name, description]) => [key, Object.freeze({
     key, name, description, category: 'daily', refreshMinutes: 24 * 60,
-    mode: 'medium', maxPerArtist: 2, target: TARGETS[key], recommendCount: RECOMMEND_COUNT,
+    mode: 'medium', maxPerArtist: 2, target: TARGETS[key], minimumBatchSize: 20, recommendCount: RECOMMEND_COUNT,
   })])),
   mix_day: Object.freeze({
     key: 'mix_day',
