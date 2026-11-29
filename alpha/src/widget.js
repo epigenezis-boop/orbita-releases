@@ -26,21 +26,27 @@ const current = new Float32Array(48);
 function drawBars() {
  frame = undefined;
  if (!spectrumVisible || document.hidden || document.documentElement.dataset.visualizer === 'false') return;
+ const ryoku = document.documentElement.dataset.shell === 'ryoku';
  let moving = false;
  for (const [index, bar] of spectrumBars.entries()) {
+  if (!ryoku && index % 2) continue;
   const lower = index >> 1, upper = Math.min(lower + 1, 23);
   const strength = index % 2 ? (magnitudes[lower] + magnitudes[upper]) / 2 : magnitudes[lower];
   const target = lastState?.paused ? 0 : strength / 255;
+  current[index] += (target - current[index]) * (target > current[index] ? .25 : .13);
+  moving ||= Math.abs(target - current[index]) > .008;
+  if (!ryoku) {
+   bar.style.cssText = '--pixels:' + Math.round(current[index] * 11);
+   continue;
+  }
   const position = (index + .5) / spectrumBars.length;
   const edge = Math.sin(Math.PI * position);
   const crest = Math.sin(2 * Math.PI * position - .42) ** 2;
   const envelope = edge * (.34 + .66 * crest);
-  current[index] += (target - current[index]) * (target > current[index] ? .25 : .13);
   const value = current[index] ** 1.12 * envelope;
-  bar.style.removeProperty('height');
+  bar.style.removeProperty('--pixels');
   bar.style.transform = 'scaleY(' + value.toFixed(3) + ')';
   bar.style.opacity = value < .012 ? '0' : '1';
-  moving ||= Math.abs(target - current[index]) > .008;
  }
  if (moving) frame = requestAnimationFrame(drawBars);
 }
@@ -55,14 +61,8 @@ function syncBars() {
   for (const bar of spectrumBars) bar.removeAttribute('style');
   return;
  }
- if (root.shell === 'ryoku') {
-  if (!frame) frame = requestAnimationFrame(drawBars);
- } else {
-  cancelAnimationFrame(frame);
-  frame = undefined;
-  spectrumBars.forEach((bar, index) => {
-   bar.style.cssText = 'height:' + (2 + Math.round((magnitudes[index >> 1] || 0) * 23 / 255)) + 'px';
-  });
+ if (!frame && (lastState?.paused === false || current.some(value => value > .008))) {
+  frame = requestAnimationFrame(drawBars);
  }
 }
 

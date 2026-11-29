@@ -115,8 +115,7 @@ function draw(timestamp) {
 // Sample a non-audible tap on the existing output, only while the widget needs it.
 function publishWidgetLevels() {
  if (!audio.paused) sample();
- const measure = document.documentElement.dataset.shell === 'ryoku' ? bandMagnitude : magnitude;
- window.desktop.publishSpectrum?.(Array.from({ length: 24 }, (_, i) => audio.paused ? 0 : measure(i, 24)));
+ window.desktop.publishSpectrum?.(Array.from({ length: 24 }, (_, i) => audio.paused ? 0 : bandMagnitude(i, 24)));
 }
 
 function syncSpectrum() {

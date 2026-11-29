@@ -65,7 +65,6 @@
 
   const ranges = Array.from(document.querySelectorAll('.player input[type="range"], .miniPlayer input[type="range"], #orbitMixNovelty'));
   function paintRanges() {
-    if (root.dataset.shell !== 'ryoku') return;
     for (const range of ranges) {
       range.style.setProperty('--fill', range.valueAsNumber / Number(range.max) * 100 + '%');
     }

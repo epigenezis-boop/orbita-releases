@@ -29,7 +29,7 @@ const root=path.resolve(__dirname,'../src'),out=path.resolve(process.env.ORBITA_
  await page.locator('.waveSettings summary').click();
   // Sunset stays centered and readable across all palettes; motion respects accessibility.
  assert.equal(await page.locator('#wavePanel .waveArt').count(),0);assert.equal(await page.locator('#sunsetWavesMask use').getAttribute('href'),await page.locator('.sunsetSea use').getAttribute('href'));
- assert.equal(await page.locator('.atariRibbon').evaluate(e=>e.getBoundingClientRect().height),20);
+ assert.equal(await page.locator('.atariRibbon').evaluate(e=>e.getBoundingClientRect().height),12);
  for(const theme of ['classic','light','green','purple']){
   await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);await page.waitForTimeout(300);
   const panel=await page.locator('#wavePanel').boundingBox(),sun=await page.locator('.waveSun').boundingBox();

@@ -175,7 +175,6 @@
 [data-shell="ryoku"] .brand { gap: 10px; margin-bottom: 31px; }
 [data-shell="ryoku"] .brand img { width: 38px; height: 38px; }
 [data-shell="ryoku"] .brand .wordmark { font-size: clamp(23px, 2.15vw, 31px); letter-spacing: .09em; }
-[data-shell="ryoku"] .brand .releaseMark { display: none; }
 [data-shell="ryoku"] body .sidebar .nav { min-height: 43px; border-radius: 13px; color: var(--ink); }
 [data-shell="ryoku"] body .sidebar .nav span,
 [data-shell="ryoku"] body .sidebar :is(.sideLabel, .playlistDisclosure > summary) { font-family: var(--body-font) !important; }
