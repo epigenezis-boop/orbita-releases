@@ -3,7 +3,8 @@
 class Updates {
  constructor({updater,version,supported,load=()=>true,save=()=>{},changed=()=>{},beforeInstall=()=>{},setTimer=setTimeout,clearTimer=clearTimeout,now=Date.now}){
   Object.assign(this,{updater,version,supported,save,changed,beforeInstall,setTimer,clearTimer,now});
-  let automatic=true;try{automatic=load()!==false;}catch{}
+  let automatic=false;
+  if(supported){try{automatic=load()!==false;}catch{automatic=true;}}
   this.state={version,automatic,supported,status:supported?'idle':'unsupported',availableVersion:null,progress:0,checkedAt:null};
   this.checking=null;this.downloading=null;this.lastCheck=-Infinity;this.timer=null;this.installing=false;
   if(!supported)return;
@@ -29,7 +30,7 @@ class Updates {
  fail(){this.installing=false;this.update({status:'error',error:'Не удалось получить обновление. Проверь соединение и повтори позже. Музыка продолжит работать.'});}
  start(){if(this.supported)this.schedule(45000);}
  schedule(delay){if(this.timer)this.clearTimer(this.timer);this.timer=this.setTimer(async()=>{try{if(this.state.automatic)await this.check();}catch{}finally{this.schedule(6*60*60*1000);}},delay);this.timer?.unref?.();}
- setAutomatic(value){if(typeof value!=='boolean')throw Error('Некорректная настройка обновлений');this.save(value);this.update({automatic:value});return this.snapshot();}
+ setAutomatic(value){if(typeof value!=='boolean')throw Error('Некорректная настройка обновлений');if(!this.supported)return this.snapshot();this.save(value);this.update({automatic:value});return this.snapshot();}
  check(){
   if(!this.supported)return Promise.resolve(this.snapshot());
   if(this.checking)return this.checking;
