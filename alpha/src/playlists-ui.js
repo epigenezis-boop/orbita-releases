@@ -395,8 +395,6 @@ const OrbitPlaylists = (() => {
     paintCards();
     paintAuto();
     paintProgress();
-    if (document.documentElement?.dataset.shell === 'ryoku') window.scrollTo(0, 0);
-    else if (panel) panel.scrollIntoView({ block: 'nearest' });
     if (!loaded) setStatus(pair('Загружаю подборки…', 'Loading playlists…'));
     loadCards();
   }

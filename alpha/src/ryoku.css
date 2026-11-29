@@ -177,14 +177,14 @@
 [data-shell="ryoku"] .brand .wordmark { font-size: clamp(23px, 2.15vw, 31px); letter-spacing: .09em; }
 [data-shell="ryoku"] body .sidebar .nav { min-height: 43px; border-radius: 13px; color: var(--ink); }
 [data-shell="ryoku"] body .sidebar .nav span,
-[data-shell="ryoku"] body .sidebar :is(.sideLabel, .playlistDisclosure > summary) { font-family: var(--body-font) !important; }
+[data-shell="ryoku"] body .sidebar .sideLabel { font-family: var(--body-font) !important; }
 [data-shell="ryoku"] body .sidebar .nav span { overflow-wrap: normal; font-size: 13px; }
 [data-shell="ryoku"] body .sidebar .nav.active {
   background: linear-gradient(110deg, #ff886447, #eb997c14) !important;
   border-color: #ee89694d;
   box-shadow: inset 2px 0 var(--orange);
 }
-[data-shell="ryoku"] :is(#accountBtn, .playlistDisclosure) { border-radius: 15px; }
+[data-shell="ryoku"] #accountBtn { border-radius: 15px; }
 
 [data-shell="ryoku"] body main > header {
   display: flex;
@@ -298,7 +298,6 @@
     var(--art) right center / cover no-repeat !important;
   box-shadow: var(--drop);
 }
-[data-shell="ryoku"] #wavePanel .waveBackdrop { display: none; }
 [data-shell="ryoku"] #wavePanel .waveCopy { min-height: 0; flex: none; padding: 0; }
 [data-shell="ryoku"] body #wavePanel h2 { font-size: clamp(37px, 4.1vw, 67px); line-height: 1.03; margin: 9px 0 11px; }
 [data-shell="ryoku"] body #waveStatus { font: 500 14px var(--body-font) !important; margin: 0; color: var(--muted); }

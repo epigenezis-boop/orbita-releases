@@ -632,7 +632,6 @@ const OrbitAlbums = (() => {
     if (layout) layout.hidden = true;
     if (typeof showView === 'function') showView('albumDetail', album.title || '', album.artist || '');
     paintPage(album);
-    window.scrollTo(0, 0);
     try {
       const detail = await ipc('album-detail', album.releaseGroupId);
       if (ticket !== state.ticket) return;
