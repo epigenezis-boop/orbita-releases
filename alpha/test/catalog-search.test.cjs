@@ -7,11 +7,17 @@ const night={id:'69504',title:'Nightwish'},other={id:'7',title:'Other'},nemoArti
 const t=(id,title,artist=night)=>({id:String(id),title,artists:[artist]});
 const nemo=t('5842476','Nemo'),wrong=t('3','Nemo',other),wrongCombined=t('4','Nightwish Nemo',other);
 const normalized=q=>S.clean(q);
-function makeAPI(routes={},artist={}) {
+function makeAPI(routes={},artist={},directory=null) {
  const calls=[];
  const api=new API(async(route,body,_token,signal)=>{
    signal?.throwIfAborted();assert.equal(route,'/api/v1/graphql');
    calls.push({query:body.query,variables:body.variables});
+   if(body.query.includes('OrbitaSearchArtists(')){
+     if(directory===null)return {errors:[{message:'Cannot query field artists on type SearchResult'}]};
+     const q=normalized(body.variables.q),slot=directory[q]??[];
+     if(slot instanceof Error)throw slot;
+     return {data:{search:{artists:{items:slot}}}};
+   }
    if(body.query.includes('OrbitaSearch(')){
      const q=normalized(body.variables.q),slot=routes[q+'|'+body.variables.cursor]??routes[q]??[];
      if(slot instanceof Error)throw slot;
@@ -41,14 +47,14 @@ test('wrong but nonempty first page does not end search; canonical artist catalo
  const {api,calls}=makeAPI({'nightwish nemo':[wrong,wrongCombined],nightwish:[t('5','Amaranth')],nemo:[wrong]});
  const r=await api.catalogSearch('Nightwish Nemo');assert.equal(r.focus.id,night.id);
  assert.deepEqual(r.tracks.map(x=>x.id),[nemo.id]);
- assert.ok(calls.some(c=>c.query.includes('OrbitaArtist(')&&c.variables.ids[0]===night.id));assert.ok(calls.length<=9);
+ assert.ok(calls.some(c=>c.query.includes('OrbitaArtist(')&&c.variables.ids[0]===night.id));assert.ok(calls.length<=10);
 });
 test('multiword artist and track are resolved without querying every word',async()=>{
  const ad={id:'99',title:'Ad Infinitum'};
  const target=t('101','Son of Wallachia',ad);
  const {api,calls}=makeAPI({'ad infinitum':[target]});
  const r=await api.catalogSearch('Ad Infinitum Son of Wallachia');
- assert.equal(r.focus.id,'99');assert.equal(r.tracks[0].id,'101');assert.ok(calls.length<=8);
+ assert.equal(r.focus.id,'99');assert.equal(r.tracks[0].id,'101');assert.ok(calls.length<=10);
 });
 test('fuzzy artist, typo in title, wrong keyboard, transliteration',async()=>{
  for(const q of ['Nigthwish Nmeo',S.keyboard('Nightwish Nemo')]){
@@ -68,7 +74,7 @@ test('ambiguous artist IDs and artist-title reversal retain ordinary results',as
 });
 test('artist-only and pure song queries remain normal; no unrelated artist probes in results',async()=>{
  const {api}=makeAPI({nightwish:[nemo,wrong]});
- const r=await api.catalogSearch('Nightwish');assert.equal(r.focus,null);assert.equal(r.tracks[0].id,nemo.id);
+ const r=await api.catalogSearch('Nightwish');assert.equal(r.focus.mode,'artist');assert.equal(r.focus.id,night.id);assert.equal(r.tracks[0].id,nemo.id);
  const {api:unknown}=makeAPI({'nightwish obscure song':[wrong],nightwish:[t('2','Amaranth')]},{[night.id]:{...night,popularTracks:[],releases:[]}});
  const rr=await unknown.catalogSearch('Nightwish Obscure Song');assert.equal(rr.focus,null);assert.deepEqual(rr.tracks.map(x=>x.id),[wrong.id]);
 });
@@ -102,7 +108,7 @@ test('old search still exposes exact legacy GraphQL operation and cursor',async(
 test('a whole artist name wins against accidental split names; one-letter song is still searchable',async()=>{
  const ad={id:'99',title:'Ad Infinitum'},short={id:'98',title:'Ad'};
  const {api,calls}=makeAPI({'ad infinitum':[t('101','Song',ad),t('102','Infinitum',short)]});
- const r=await api.catalogSearch('Ad Infinitum');assert.equal(r.focus,null);assert.equal(r.tracks[0].id,'101');assert.equal(calls.length,1);
+ const r=await api.catalogSearch('Ad Infinitum');assert.equal(r.focus.mode,'artist');assert.equal(r.tracks[0].id,'101');assert.ok(calls.length<=4);
  const {api:a}=makeAPI({'nightwish x':[t('103','X')],nightwish:[t('103','X')]});
  const rr=await a.catalogSearch('Nightwish X');assert.equal(rr.focus.id,night.id);assert.equal(rr.tracks[0].id,'103');
 });

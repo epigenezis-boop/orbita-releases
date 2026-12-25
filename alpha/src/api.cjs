@@ -8,6 +8,48 @@ function validItem(t){return !!t&&/^\d{1,24}$/.test(String(t.id));}
 function track(t) { const artists=Array.isArray(t.artists)?t.artists.filter(validItem):[];return {id:id(t.id),title:String(t.title||'Без названия'),artist:artists.map(a=>a.title).join(', '),artists:artists.map(a=>({id:String(a.id),title:String(a.title||'Без имени')})),album:t.release?.title||'',albumId:validItem(t.release)?String(t.release.id):null,duration:Number(t.duration)||0,cover:t.release?.image?.src||''}; }
 class API {
  constructor(request){this.request=request;this.token=null;}
+ get token(){return this._token;}
+ set token(value){
+   if(this._token!==value){this._catalogArtists=new Map();this._catalogCollectionIds=[];this._catalogTrackIds=new Set();this.artistDirectorySupported=undefined;}
+   this._token=value;
+ }
+ _rememberCatalogArtists(rows,session){
+   if(session!==this.token||!this._catalogArtists)return;
+   for(const t of rows)for(const a of t.artists||[])if(validItem(a)&&typeof a.title==='string'&&a.title.trim()&&a.title.length<=200){
+     const key=String(a.id),prev=this._catalogArtists.get(key);
+     const seen=prev?.seen||new Set();
+     if(validItem(t)&&seen.size<100)seen.add(String(t.id));
+     this._catalogArtists.delete(key);
+     const names=[...new Set([a.title,...(prev?.names||[])])].slice(0,6);this._catalogArtists.set(key,{id:key,title:a.title,seen,names});
+   }
+   // Memory-only index, bounded and cleared on account switch.
+   while(this._catalogArtists.size>6000)this._catalogArtists.delete(this._catalogArtists.keys().next().value);
+ }
+ catalogKnownArtists(){return [...(this._catalogArtists||new Map()).values()].map(a=>({id:a.id,title:a.title,names:a.names,weight:a.seen.size||1}));}
+ async catalogWarmKnown(signal){
+   const ids=this._catalogCollectionIds.slice(0,600).filter(id=>!this._catalogTrackIds.has(id)).slice(0,100);
+   if(!ids.length)return false;
+   await this.tracks(ids,signal);return true;
+ }
+ async searchArtists(q,signal){
+   if(this.artistDirectorySupported===false)return [];
+   if(typeof q!=='string'||q.trim().length<2||q.length>200)throw Error('Invalid artist query');
+   const session=this.token;
+   try{
+     const d=await this.gql('query OrbitaSearchArtists($q:String){search(query:$q){artists(limit:50){items{id title}}}}',{q:q.trim()},signal);
+     signal?.throwIfAborted();if(this.token!==session)return [];
+     const result=d.search?.artists;
+     if(!result||!Array.isArray(result.items)){this.artistDirectorySupported=false;return [];}
+     this.artistDirectorySupported=true;
+     return result.items.filter(a=>validItem(a)&&typeof a.title==='string'&&a.title.trim()&&a.title.length<=200).map(a=>({id:String(a.id),title:a.title}));
+   }catch(error){
+     signal?.throwIfAborted();
+     // API schema is not documented. Probe the normal metadata endpoint once;
+     // only a schema rejection disables this capability, never transient failures.
+     if(this.token===session&&/\[API_SCHEMA\//.test(String(error.message))){this.artistDirectorySupported=false;return [];}
+     throw error;
+   }
+ }
  async likeTrack(value,liked){
  const trackId=id(value);if(typeof liked!=='boolean')throw Error('Некорректный лайк');
  const action=liked?'addItem':'removeItem';
@@ -48,8 +90,8 @@ class API {
   }
   if(!d.data)throw new Error('[API_EMPTY] Пустой ответ сервиса');return d.data;
  }
- async collection(signal){const d=await this.gql('query { collection { tracks { id } playlists { id } } }',{},signal);if(!d.collection||!Array.isArray(d.collection.tracks)||!Array.isArray(d.collection.playlists))throw new Error('[AUTH_COLLECTION] Звук не предоставил коллекцию. Токен не подтверждён.');return {tracks:d.collection.tracks,playlists:d.collection.playlists};}
- async tracks(ids,signal){if(!Array.isArray(ids)||ids.length>100)throw new Error('Слишком много треков');const d=await this.gql(`query($ids:[ID!]!){getTracks(ids:$ids){${TRACK}}}`,{ids:ids.map(id)},signal);const rows=(d.getTracks||[]).filter(Boolean).map(track);const m=new Map(rows.map(t=>[t.id,t]));return ids.map(i=>m.get(String(i))).filter(Boolean);}
+ async collection(signal){const session=this.token;const d=await this.gql('query { collection { tracks { id } playlists { id } } }',{},signal);if(!d.collection||!Array.isArray(d.collection.tracks)||!Array.isArray(d.collection.playlists))throw new Error('[AUTH_COLLECTION] Звук не предоставил коллекцию. Токен не подтверждён.');if(this.token===session)this._catalogCollectionIds=d.collection.tracks.slice(0,600).filter(validItem).map(t=>String(t.id));return {tracks:d.collection.tracks,playlists:d.collection.playlists};}
+ async tracks(ids,signal){const session=this.token;if(!Array.isArray(ids)||ids.length>100)throw new Error('Слишком много треков');const d=await this.gql(`query($ids:[ID!]!){getTracks(ids:$ids){${TRACK}}}`,{ids:ids.map(id)},signal);const rows=(d.getTracks||[]).filter(Boolean).map(track);this._rememberCatalogArtists(rows,session);if(this.token===session){for(const i of ids)this._catalogTrackIds.add(String(i));while(this._catalogTrackIds.size>1200)this._catalogTrackIds.delete(this._catalogTrackIds.values().next().value);}const m=new Map(rows.map(t=>[t.id,t]));return ids.map(i=>m.get(String(i))).filter(Boolean);}
  async playlists(ids){if(!Array.isArray(ids)||ids.length>100)throw new Error('Слишком много плейлистов');const d=await this.gql('query($ids:[ID!]!){playlists(ids:$ids){id title image{src} duration}}',{ids:ids.map(id)});return (d.playlists||[]).filter(Boolean).map(p=>({id:id(p.id),title:p.title,cover:p.image?.src||''}));}
  async playlist(value,offset=0){if(!Number.isSafeInteger(offset)||offset<0)throw new Error('Некорректная страница');const d=await this.gql(`query($id:ID!,$offset:Int!){playlistTracks(id:$id,limit:100,offset:$offset){${TRACK}}}`,{id:id(value),offset});return (d.playlistTracks||[]).map(track);}
  async search(q,cursor=null,signal){
@@ -60,22 +102,22 @@ class API {
  return {tracks:Search.rank(result.items.filter(Boolean).map(track),q,true),next:result.page?.next||null};
  }
  async catalogSearch(query,cursor=null,signal,hints=[]){return searchCatalog(this,query,cursor,signal,hints);}
- async artist(value,offset=0,signal){
+ async artist(value,offset=0,signal){const session=this.token;
  const artistId=id(value);if(!Number.isSafeInteger(offset)||offset<0)throw Error('Некорректная страница исполнителя');
  const d=await this.gql(`query OrbitaArtist($ids:[ID!]!,$offset:Int!,$popular:Boolean!){getArtists(ids:$ids){id title popularTracks(limit:100) @include(if:$popular){${TRACK}} releases(offset:$offset,limit:10){id}}}`,{ids:[artistId],offset,popular:offset===0},signal);
- const a=d.getArtists?.[0];if(!a)throw Error('Исполнитель не найден');if(!Array.isArray(a.releases))throw Error('Звук не предоставил дискографию');
+ const a=d.getArtists?.find(x=>x&&String(x.id)===artistId);if(!a)throw Error('Исполнитель не найден');if(!Array.isArray(a.releases))throw Error('Звук не предоставил дискографию');
  let albums=[];const releaseIds=a.releases.filter(validItem).map(r=>id(r.id));let tracks=(Array.isArray(a.popularTracks)?a.popularTracks:[]).filter(validItem).map(track);
  if(releaseIds.length){const r=await this.gql(`query OrbitaArtistReleases($ids:[ID!]!){getReleases(ids:$ids){id title date image{src} tracks{${TRACK}}}}`,{ids:releaseIds},signal);if(!Array.isArray(r.getReleases))throw Error('Звук не предоставил треки альбомов');albums=r.getReleases.filter(validItem).map(x=>({id:String(x.id),title:String(x.title||'Альбом'),date:String(x.date||''),year:/^\d{4}/.test(String(x.date||''))?Number(String(x.date).slice(0,4)):null,cover:x.image?.src||''}));tracks.push(...r.getReleases.filter(Boolean).flatMap(r=>Array.isArray(r.tracks)?r.tracks:[]).filter(validItem).filter(t=>Array.isArray(t.artists)&&t.artists.some(x=>x&&String(x.id)===artistId)).map(track));}
- return {id:artistId,title:String(a.title),albums,tracks:[...new Map(tracks.map(t=>[t.id,t])).values()],next:a.releases.length===10?offset+10:null};
+ this._rememberCatalogArtists(tracks.filter(t=>t.artists.some(x=>x.id===artistId)),session);return {id:String(a.id),title:String(a.title),albums,tracks:[...new Map(tracks.map(t=>[t.id,t])).values()],next:a.releases.length===10?offset+10:null};
  }
- async artistAlbums(value,offset=0){
+ async artistAlbums(value,offset=0){const session=this.token;
  const artistId=id(value);if(!Number.isSafeInteger(offset)||offset<0)throw Error('Некорректная страница исполнителя');
  const d=await this.gql(`query OrbitaArtistAlbums($ids:[ID!]!,$offset:Int!){getArtists(ids:$ids){id title releases(offset:$offset,limit:10){id}}}`,{ids:[artistId],offset});
- const a=d.getArtists?.[0];if(!a)throw Error('Исполнитель не найден');if(!Array.isArray(a.releases))throw Error('Звук не предоставил дискографию');
+ const a=d.getArtists?.find(x=>x&&String(x.id)===artistId);if(!a)throw Error('Исполнитель не найден');if(!Array.isArray(a.releases))throw Error('Звук не предоставил дискографию');
  const releaseIds=a.releases.filter(validItem).map(r=>id(r.id));
  let albums=[];
  if(releaseIds.length){const r=await this.gql(`query OrbitaArtistAlbumList($ids:[ID!]!){getReleases(ids:$ids){id title date artists{id title} image{src}}}`,{ids:releaseIds});if(!Array.isArray(r.getReleases))throw Error('Звук не предоставил альбомы');albums=r.getReleases.filter(validItem).map(x=>({id:String(x.id),title:String(x.title||'Альбом'),date:String(x.date||''),year:/^\d{4}/.test(String(x.date||''))?Number(String(x.date).slice(0,4)):null,cover:x.image?.src||'',artists:(x.artists||[]).filter(validItem).map(a=>({id:String(a.id),title:String(a.title||'')}))}));}
- return {id:artistId,title:String(a.title),albums,next:a.releases.length===10?offset+10:null};
+ this._rememberCatalogArtists([{artists:[{id:String(a.id),title:String(a.title)}]},...albums],session);return {id:String(a.id),title:String(a.title),albums,next:a.releases.length===10?offset+10:null};
  }
  async album(value){
  const albumId=id(value);const d=await this.gql(`query OrbitaAlbum($ids:[ID!]!){getReleases(ids:$ids){id title artists{id title} tracks{${TRACK}}}}`,{ids:[albumId]});

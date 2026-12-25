@@ -12,12 +12,22 @@ const server=http.createServer((req,res)=>{
 });
 const artist={id:'69504',title:'Nightwish'},alien={id:'9',title:'Other'};
 const nemo={id:'5842476',title:'Nemo',artists:[artist]},remaster={id:'111',title:'Nemo (Remastered)',artists:[artist]},wrong={id:'12',title:'Nemo',artists:[alien]};
+const epica={id:'417403',title:'Epica'},epicaTrack={id:'66176983',title:'The Second Stone',artists:[epica]};
+const epicaDecoys=Array.from({length:100},(_,i)=>({id:String(800000+i),title:'Epica',artists:[{id:String(700000+i),title:'Unrelated '+i}]}));
 const backendCalls=[],controllers=new Map();
 const api=new API(async(_route,body,_token,signal)=>{
+ if(body.query.includes('OrbitaSearchArtists(')){
+  const q=S.clean(body.variables.q);
+  return {data:{search:{artists:{items:q==='epica'?[epica]:q==='nightwish'?[artist]:[]}}}};
+ }
+ if(body.query.includes('OrbitaArtist(')){
+  const a=body.variables.ids[0]===epica.id?epica:artist;
+  return {data:{getArtists:[{...a,popularTracks:[a===epica?epicaTrack:nemo],releases:[]}]}};
+ }
  if(body.query.includes('OrbitaSearch(')){
   const q=S.clean(body.variables.q);backendCalls.push([q,body.variables.cursor]);
   if(q==='slow query'){await new Promise((resolve,reject)=>{const timer=setTimeout(resolve,1500);signal?.addEventListener('abort',()=>{clearTimeout(timer);reject(signal.reason);},{once:true});});}
-  const items=body.variables.cursor==='next'? [remaster,wrong]:q==='nightwish'||q==='nightwish nemo'||q==='nemo nightwish'?[nemo,wrong]:q==='slow query'?[wrong]:[];
+  const items=body.variables.cursor==='next'? [remaster,wrong]:q==='nightwish'||q==='nightwish nemo'||q==='nemo nightwish'?[nemo,wrong]:q==='slow query'?[wrong]:q==='epica'?epicaDecoys:[];
   return {data:{search:{tracks:{items,page:{next:(q==='nightwish nemo'||q==='nemo nightwish')&&!body.variables.cursor?'next':null}}}}};
  }
  throw Error('Unexpected non-search metadata');
@@ -80,9 +90,17 @@ const api=new API(async(_route,body,_token,signal)=>{
   assert.ok(await page.evaluate(()=>window.__calls.some(c=>c[0]==='catalog-search-cancel')));
   assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c[0]==='search').length),0);
   assert.ok(backendCalls.some(c=>c[0]==='nightwish'));
+  // Actual input, renderer ranking, and DOM: artist identity absent from
+  // all 100 first-page title matches must not be hidden by them.
+  await submit('Epica');await page.waitForFunction(()=>view==='search'&&catalogQuery==='Epica'&&visible[0]?.id==='66176983');
+  assert.match(await page.locator('#rows .row').first().innerText(),/The Second Stone/);
+  assert.equal(await page.evaluate(()=>visible.length),21);
+  await submit('track: Epica');await page.waitForFunction(()=>catalogQuery==='track: Epica'&&visible.length===100);
+  assert.equal(await page.evaluate(()=>visible.every(t=>t.title==='Epica')),true);
+  await submit('artist: Epica');await page.waitForFunction(()=>catalogQuery==='artist: Epica'&&visible.length===1&&visible[0].id==='66176983');
   await page.locator('#localNav').click();await submit('Local song');await page.waitForFunction(()=>view==='local'&&visible.length===1&&visible[0].id==='local-a');
   assert.equal(await page.evaluate(()=>window.__played),false);
   assert.deepEqual(errors,[]);
-  console.log('Catalog UI smoke Passed: exact, reverse, cursor+artist navigation, stale cancellation, local search, no media or external traffic.');
+  console.log('Catalog UI smoke Passed: Epica vs 100 title decoys, explicit intents, exact, reverse, cursor+artist navigation, stale cancellation, local search, no media or external traffic.');
  }finally{await browser.close();server.close();}
 })().catch(e=>{console.error(e);server.close();process.exitCode=1;});

@@ -62,8 +62,18 @@ async function runCatalog(query,cursor,ticket,hints){
  if(!Number.isSafeInteger(ticket)||ticket<0)throw Error('Invalid search ticket');
  cancelCatalog();
  const job={ticket,controller:new AbortController()};catalogJob=job;
- try{return await api.catalogSearch(query,cursor,job.controller.signal,hints);}
- finally{if(catalogJob===job)catalogJob=null;}
+ const start=Date.now();
+ try{
+  const result=await api.catalogSearch(query,cursor,job.controller.signal,hints);
+  if(typeof diagnostics!=='undefined'&&result.resolution){
+   const {source,capability,budgetUsed,durationMs,resultCount}=result.resolution;
+   diagnostics.add('catalog-resolution',{source,stage:capability,operation:cursor?'continuation':'initial',budgetUsed,durationMs,resultCount});
+  }
+  return result;
+ }catch(error){
+  if(typeof diagnostics!=='undefined')diagnostics.add('catalog-resolution',{source:'fallback',stage:job.controller.signal.aborted?'cancelled':'failed',operation:cursor?'continuation':'initial',durationMs:Date.now()-start});
+  throw error;
+ }finally{if(catalogJob===job)catalogJob=null;}
 }
 function request(route,body,token,signal){diagnostics.add('api-call',{source:'application',operation:route==='/api/tiny/profile'?'site-session-read':/^query getStream\b/.test(body?.query||'')?'getStream':'catalog',stage:token?'saved-token':'site-cookies'});return transport.request(route,body,token,signal);}
 function harden(w){w.webContents.setWindowOpenHandler(()=>({action:'deny'}));w.webContents.on('will-navigate',e=>e.preventDefault());}
