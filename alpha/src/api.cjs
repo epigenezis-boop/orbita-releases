@@ -1,5 +1,6 @@
 'use strict';
 const Search=require('./smart-search.js');
+const {searchCatalog}=require('./catalog-search.cjs');
 const TRACK = 'id title duration artists { id title } release { id title image { src } }';
 function id(value) { const s=String(value); if(!/^\d{1,24}$/.test(s)) throw new Error('Некорректный ID'); return s; }
 function https(value) { try { const u=new URL(value); if(u.protocol==='https:' && !u.username && !u.password) return u.href; } catch {} throw new Error('Сервис вернул неподдерживаемый адрес потока'); }
@@ -58,12 +59,13 @@ class API {
  const result=d.search?.tracks;if(!result||!Array.isArray(result.items))throw Error('[SEARCH_EMPTY] Звук не предоставил результаты поиска');
  return {tracks:Search.rank(result.items.filter(Boolean).map(track),q,true),next:result.page?.next||null};
  }
- async artist(value,offset=0){
+ async catalogSearch(query,cursor=null,signal,hints=[]){return searchCatalog(this,query,cursor,signal,hints);}
+ async artist(value,offset=0,signal){
  const artistId=id(value);if(!Number.isSafeInteger(offset)||offset<0)throw Error('Некорректная страница исполнителя');
- const d=await this.gql(`query OrbitaArtist($ids:[ID!]!,$offset:Int!,$popular:Boolean!){getArtists(ids:$ids){id title popularTracks(limit:100) @include(if:$popular){${TRACK}} releases(offset:$offset,limit:10){id}}}`,{ids:[artistId],offset,popular:offset===0});
+ const d=await this.gql(`query OrbitaArtist($ids:[ID!]!,$offset:Int!,$popular:Boolean!){getArtists(ids:$ids){id title popularTracks(limit:100) @include(if:$popular){${TRACK}} releases(offset:$offset,limit:10){id}}}`,{ids:[artistId],offset,popular:offset===0},signal);
  const a=d.getArtists?.[0];if(!a)throw Error('Исполнитель не найден');if(!Array.isArray(a.releases))throw Error('Звук не предоставил дискографию');
  let albums=[];const releaseIds=a.releases.filter(validItem).map(r=>id(r.id));let tracks=(Array.isArray(a.popularTracks)?a.popularTracks:[]).filter(validItem).map(track);
- if(releaseIds.length){const r=await this.gql(`query OrbitaArtistReleases($ids:[ID!]!){getReleases(ids:$ids){id title date image{src} tracks{${TRACK}}}}`,{ids:releaseIds});if(!Array.isArray(r.getReleases))throw Error('Звук не предоставил треки альбомов');albums=r.getReleases.filter(validItem).map(x=>({id:String(x.id),title:String(x.title||'Альбом'),date:String(x.date||''),year:/^\d{4}/.test(String(x.date||''))?Number(String(x.date).slice(0,4)):null,cover:x.image?.src||''}));tracks.push(...r.getReleases.filter(Boolean).flatMap(r=>Array.isArray(r.tracks)?r.tracks:[]).filter(validItem).filter(t=>Array.isArray(t.artists)&&t.artists.some(x=>x&&String(x.id)===artistId)).map(track));}
+ if(releaseIds.length){const r=await this.gql(`query OrbitaArtistReleases($ids:[ID!]!){getReleases(ids:$ids){id title date image{src} tracks{${TRACK}}}}`,{ids:releaseIds},signal);if(!Array.isArray(r.getReleases))throw Error('Звук не предоставил треки альбомов');albums=r.getReleases.filter(validItem).map(x=>({id:String(x.id),title:String(x.title||'Альбом'),date:String(x.date||''),year:/^\d{4}/.test(String(x.date||''))?Number(String(x.date).slice(0,4)):null,cover:x.image?.src||''}));tracks.push(...r.getReleases.filter(Boolean).flatMap(r=>Array.isArray(r.tracks)?r.tracks:[]).filter(validItem).filter(t=>Array.isArray(t.artists)&&t.artists.some(x=>x&&String(x.id)===artistId)).map(track));}
  return {id:artistId,title:String(a.title),albums,tracks:[...new Map(tracks.map(t=>[t.id,t])).values()],next:a.releases.length===10?offset+10:null};
  }
  async artistAlbums(value,offset=0){
