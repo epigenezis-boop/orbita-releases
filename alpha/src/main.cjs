@@ -223,12 +223,12 @@ function registerDiscovery() {
   return crypto.createHash('sha256').update(String(identity)).digest('hex').slice(0, 24);
  };
  releaseFeed=require('./releases-feed.cjs').createReleaseFeed({
-  api,fetch:(url,opts)=>web.fetch(url,opts),history:()=>musicGraph?.tasteData({maxEvents:3000,maxHistoryDays:365})||{},
+  api,history:()=>musicGraph?.tasteData({maxEvents:3000,maxHistoryDays:365})||{},
   favoriteAlbumIds:()=>{try{const store=musicGraph?.albums;return (store?.favorites()||[]).slice(0,40).flatMap(f=>store.mappingsFor('release_group',f.releaseGroupId,'zvuk').filter(m=>['identifier','confirmed','metadata','manual'].includes(m.confidence)).map(m=>m.provider_id));}catch{return []; }},
   scope:()=>{const s=catalogScope();return s!=='anonymous'?s:crypto.createHash('sha256').update('orbita-release-seen-v1\0'+String(api.token||'')).digest('hex').slice(0,24)},
   connected:()=>Boolean(accountSession?.profile&&api.token)
  });
- handle('releases-get',(mode,genre,force)=>releaseFeed.get(mode,genre,force),'main');
+ handle('releases-get',(...args)=>releaseFeed.get(...args),'main');
  const providers = createProviders(network.fetch.bind(network), { cache: musicGraph?.cache });
  // One heavy generation at a time across playlists and albums. User-triggered
  // playlist generation is serialized by its service; this gate covers the two
