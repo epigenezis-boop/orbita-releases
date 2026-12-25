@@ -1,4 +1,5 @@
 (function(root,data){if(typeof module==='object'&&module.exports)module.exports=data;else root.OrbitaCatalog=data;})(typeof globalThis==='object'?globalThis:this,{
+  "Новые релизы": "New releases",
   "Подборки из «Моей орбиты»": "Playlists from My Orbit",
   "Настройки подборок": "Playlist settings",
   "Автообновление подборок": "Automatically refresh playlists",

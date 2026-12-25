@@ -28,7 +28,7 @@ const authChildren=new Set();
 // Keep window labels separate from the installation identity used by NSIS and Windows.
 const titleFor=section=>i18n.t(section).replace('Orbita Alpha','Orbita 2.0 Beta');
 
-let updates;let discovery;let settingsWindow;let win,auth,web,api,tray,mini,modes,playerState={paused:true,volume:.7,time:0,duration:0},quitting=false;let lastMiniCover;let musicGraph,playbackTracker,taste,playlistDiscovery,playlistService,playlistScheduler,albumService,albumScheduler,profileBackup;
+let updates;let discovery;let settingsWindow;let win,auth,web,api,tray,mini,modes,playerState={paused:true,volume:.7,time:0,duration:0},quitting=false;let lastMiniCover;let musicGraph,playbackTracker,taste,playlistDiscovery,playlistService,playlistScheduler,albumService,albumScheduler,profileBackup,releaseFeed;
 function sendMiniState(force=false){if(!mini||mini.isDestroyed())return;const packet={...playerState};if(!force&&packet.cover===lastMiniCover)delete packet.cover;else lastMiniCover=packet.cover;mini.webContents.send('widget-state',packet);}
 const widgetUI=pathToFileURL(path.join(__dirname,'widget.html')).href;const ui=pathToFileURL(path.join(__dirname,'index.html')).href;
 const settingsUI=pathToFileURL(path.join(__dirname,'settings.html')).href;
@@ -169,7 +169,7 @@ app.whenReady().then(async()=>{
  handle('loudness-info',id=>loudnessStore.info(id));handle('loudness-local',id=>{const info=loudnessStore.info(id);if(!info?.eligible||!id.startsWith('local-'))throw Error(i18n.t('Файл недоступен для анализа'));return media.local(id);});handle('loudness-save',(id,stamp,p,complete)=>loudnessStore.put(id,stamp,p,complete));
  handle('like-track',async(id,liked)=>{const result=await api.likeTrack(id,liked);try{const current=String(playerState.trackId||'')===String(id);musicGraph?.recordFavorite({id,title:current?playerState.title:'',artist:current?playerState.artist:''},liked);}catch{}return result;});
  handle('auth-open' ,()=>authWindow());
- accountSession=new (require('./account-session.cjs').AccountSession)({api,stored,save,resume:()=>transport.resume(),changed:()=>{cancelCatalog();discovery.accountChanged();playlistDiscovery?.accountChanged();playlistService?.cancelMix();win.webContents.send('account-changed');},clear:async()=>{cancelCatalog();streamRequests.cancelPending();streamGeneration++;media.stopRemote();api.token=null;streamRequests.unblock();for(const child of authChildren)if(!child.isDestroyed())child.close();if(auth)auth.close();await web.closeAllConnections();await web.clearStorageData();siteIdentity.clear();fs.rmSync(vault(),{force:true});}});
+ accountSession=new (require('./account-session.cjs').AccountSession)({api,stored,save,resume:()=>transport.resume(),changed:()=>{cancelCatalog();discovery.accountChanged();releaseFeed?.reset();playlistDiscovery?.accountChanged();playlistService?.cancelMix();win.webContents.send('account-changed');},clear:async()=>{cancelCatalog();streamRequests.cancelPending();streamGeneration++;media.stopRemote();api.token=null;streamRequests.unblock();for(const child of authChildren)if(!child.isDestroyed())child.close();if(auth)auth.close();await web.closeAllConnections();await web.clearStorageData();siteIdentity.clear();fs.rmSync(vault(),{force:true});}});
  handle('connect',async(token)=>{if(token!==undefined&&(typeof token!=='string'||token.length<10||token.length>4096||/[\r\n]/.test(token)))throw new Error(i18n.t('Неверный формат токена'));diagnostics.add('account-operation',{stage:token===undefined?'connect-site':'connect-manual'});const p=await accountSession.connect(token);if(auth)auth.close();return p;});
  handle('restore',()=>{diagnostics.add('account-operation',{stage:'restore'});return accountSession.restore();});
  handle('logout',()=>accountSession.logout());
@@ -177,7 +177,7 @@ app.whenReady().then(async()=>{
  handle('local-list',()=>localLibrary.list());handle('local-stream',id=>{streamRequests.cancelPending();streamGeneration++;media.stopRemote();return media.local(id);});handle('local-remove',async id=>{if(typeof id!=='string')throw Error(i18n.t('Некорректный трек'));const items=await localLibrary.remove(id);try{musicGraph?.syncLocalLibrary(items);}catch{}return items;});
  handle('local-add',async(kind)=>{if(!['files','folder'].includes(kind))throw Error(i18n.t('Некорректный выбор'));if(localLibrary.busy)throw Error(i18n.t('Дождитесь завершения добавления.'));const result=await dialog.showOpenDialog(win,{title:kind==='folder'?i18n.t('Выберите папку с музыкой'):i18n.t('Выберите аудиофайлы'),properties:kind==='folder'?['openDirectory']:['openFile','multiSelections'],filters:kind==='files'?[{name:i18n.t('Музыка'),extensions:['mp3','flac','wav','ogg','opus','m4a','aac','webm']}]:[]});if(result.canceled)return null;const added=await localLibrary.add(result.filePaths);try{musicGraph?.syncLocalLibrary(added.items);}catch{}return added;});
 });
-app.on('before-quit',()=>{cancelCatalog();updates?.stop();discovery?.cancel();profileBackup?.stop();playlistService?.stop();albumService?.stop();playbackTracker?.stop();try{playbackStore?.finish(playerState);}catch{}try{musicGraph?.close();}catch{}quitting=true;});app.on('window-all-closed',()=>app.quit());
+app.on('before-quit',()=>{cancelCatalog();updates?.stop();releaseFeed?.reset();discovery?.cancel();profileBackup?.stop();playlistService?.stop();albumService?.stop();playbackTracker?.stop();try{playbackStore?.finish(playerState);}catch{}try{musicGraph?.close();}catch{}quitting=true;});app.on('window-all-closed',()=>app.quit());
 
 }
 
@@ -222,6 +222,13 @@ function registerDiscovery() {
   if (identity === undefined || identity === null || identity === '') return 'anonymous';
   return crypto.createHash('sha256').update(String(identity)).digest('hex').slice(0, 24);
  };
+ releaseFeed=require('./releases-feed.cjs').createReleaseFeed({
+  api,fetch:(url,opts)=>web.fetch(url,opts),history:()=>musicGraph?.tasteData({maxEvents:3000,maxHistoryDays:365})||{},
+  favoriteAlbumIds:()=>{try{const store=musicGraph?.albums;return (store?.favorites()||[]).slice(0,40).flatMap(f=>store.mappingsFor('release_group',f.releaseGroupId,'zvuk').filter(m=>['identifier','confirmed','metadata','manual'].includes(m.confidence)).map(m=>m.provider_id));}catch{return []; }},
+  scope:()=>{const s=catalogScope();return s!=='anonymous'?s:crypto.createHash('sha256').update('orbita-release-seen-v1\0'+String(api.token||'')).digest('hex').slice(0,24)},
+  connected:()=>Boolean(accountSession?.profile&&api.token)
+ });
+ handle('releases-get',(mode,genre,force)=>releaseFeed.get(mode,genre,force),'main');
  const providers = createProviders(network.fetch.bind(network), { cache: musicGraph?.cache });
  // One heavy generation at a time across playlists and albums. User-triggered
  // playlist generation is serialized by its service; this gate covers the two

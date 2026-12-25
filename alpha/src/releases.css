@@ -1,0 +1,19 @@
+#releasesPanel{padding:22px 24px;color:var(--ink,inherit)}
+#releasesPanel[hidden]{display:none}
+.releaseHeading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:16px}
+.releaseHeading h1{font-size:clamp(22px,3vw,32px);margin:0;font-weight:650}
+.releaseTabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.releaseChoice{border:1px solid var(--soft-edge,#7775);background:var(--surface,transparent);color:inherit;border-radius:8px;padding:8px 13px;font:inherit;cursor:pointer}
+.releaseChoice[aria-pressed=true]{border-color:var(--teal,#46969b);box-shadow:inset 0 -2px var(--teal,#46969b)}
+.releaseChoice:disabled{opacity:.55;cursor:default}
+.releaseFilters{font-size:.87em}
+.releaseStatus,.releaseCoverage{color:var(--muted,inherit);margin:12px 0;font-size:.88em}
+.releaseGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:16px;margin-top:18px}
+.releaseCard{display:flex;flex-direction:column;text-align:left;gap:5px;border:1px solid var(--soft-edge,#7775);border-radius:11px;padding:10px;background:var(--surface,transparent);color:inherit;font:inherit;cursor:pointer;min-width:0}
+.releaseCard:hover,.releaseCard:focus-visible,.releaseChoice:focus-visible{outline:2px solid var(--teal,#46969b);outline-offset:2px}
+.releaseCover{position:relative;width:100%;aspect-ratio:1;border-radius:6px;overflow:hidden;background:var(--soft-edge,#7775)}
+.releaseCover img{width:100%;height:100%;object-fit:cover}
+.releaseBadge{position:absolute;top:6px;right:6px;background:#193d43;color:#fff;padding:4px 6px;border-radius:5px;font-size:10px}
+.releaseTitle,.releaseArtist,.releaseDate,.releaseEdition{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}
+.releaseTitle{font-size:.92em}.releaseArtist,.releaseDate,.releaseEdition{font-size:.78em;color:var(--muted,inherit)}
+.releaseEdition{white-space:normal}body[data-view="releases"] .sectionHead,body[data-view="releases"] .libraryLayout{display:none!important}
